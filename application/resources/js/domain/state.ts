@@ -11,7 +11,7 @@ const berlinMonth = (): string =>
     }).format(new Date());
 export function createEmptyPlanner(): PlannerState {
     return {
-        schemaVersion: 10,
+        schemaVersion: 11,
         month: berlinMonth(),
         roles: [
             "Betriebsleiter",
@@ -33,6 +33,7 @@ export function createEmptyPlanner(): PlannerState {
         shifts: [],
         rules: [],
         assignments: [],
+        actualWork: [],
         settings: {
             preferredDaysPerWeek: null,
             targetCalendar: "calendarDays",

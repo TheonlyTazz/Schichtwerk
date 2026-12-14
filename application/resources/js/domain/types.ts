@@ -79,14 +79,21 @@ export interface PlannerSettings extends TargetCalendarSettings {
     objective: "demand" | "targets";
 }
 
+export interface ActualWork {
+    employeeId: string;
+    date: string;
+    minutes: number;
+}
+
 export interface PlannerState {
-    schemaVersion: 10;
+    schemaVersion: 11;
     month: string;
     roles: Role[];
     employees: Employee[];
     shifts: Shift[];
     rules: CoverageRule[];
     assignments: Assignment[];
+    actualWork: ActualWork[];
     settings: PlannerSettings;
 }
 

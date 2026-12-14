@@ -7,6 +7,7 @@ import { weeklyWorkdayGoals } from "../domain/goals";
 import { validatePlanner } from "../domain/validation";
 import { monthlyTargetMinutes } from "../domain/targets";
 import { Head } from "@inertiajs/vue3";
+import ActualWorkPanel from "../components/matrix/ActualWorkPanel.vue";
 import AssignmentGrid from "../components/matrix/AssignmentGrid.vue";
 import ConstraintRuleList from "../components/matrix/ConstraintRuleList.vue";
 import { usePlanner } from "../composables/usePlanner";
@@ -41,6 +42,7 @@ const {
     upsertRole,
     upsertEmployee,
     confirmVacationCredit,
+    setActualWork,
     upsertShift,
     upsertRule,
     deleteRole,
@@ -319,6 +321,9 @@ function addAbsence(): void {
                         </form>
                     </div>
                 </details>
+                <ActualWorkPanel v-if="state.employees.length"
+                    :month="state.month" :dates="dateList" :employees="state.employees"
+                    :records="state.actualWork" @save="setActualWork" />
                 <AssignmentGrid
                     :month="state.month"
                     :target-settings="state.settings"
@@ -361,8 +366,7 @@ function addAbsence(): void {
                     <p class="muted">
                         Verbindlich für alle Mitarbeitenden. Rollen und
                         persönliche Regeln können diese Grenzen nur verschärfen.
-                        Folgetage werden derzeit nur innerhalb des sichtbaren
-                        Monats geprüft.
+                        Bei Folgetagen werden auch bereits eingetragene Dienste an den Monatsgrenzen berücksichtigt.
                     </p>
                     <div class="form-grid">
                         <label

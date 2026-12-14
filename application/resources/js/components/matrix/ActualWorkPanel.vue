@@ -1,0 +1,116 @@
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { actualDuration, monthActualWork, parseActualDuration } from "../../domain/actualWork";
+import type { ActualWork, Employee } from "../../domain/types";
+
+const props = defineProps<{
+    month: string;
+    dates: string[];
+    employees: Employee[];
+    records: ActualWork[];
+}>();
+const emit = defineEmits<{
+    save: [employeeId: string, date: string, minutes: number | null];
+}>();
+const employeeId = ref("");
+const day = ref("");
+const duration = ref("");
+const error = ref("");
+
+const entries = computed(() => monthActualWork(props.records, employeeId.value, props.month));
+const selected = computed(() => entries.value.find((entry) => entry.date === day.value));
+const total = computed(() => entries.value.reduce((sum, entry) => sum + entry.minutes, 0));
+const dateLabel = (date: string) => date.split("-").reverse().join(".");
+watch(() => props.employees, (employees) => {
+    if (!employees.some((person) => person.id === employeeId.value))
+        employeeId.value = employees.find((person) => person.active)?.id ?? employees[0]?.id ?? "";
+}, { immediate: true });
+watch(() => props.dates, (dates) => {
+    if (!dates.includes(day.value)) day.value = dates[0] ?? "";
+}, { immediate: true });
+watch([employeeId, day, selected], () => {
+    duration.value = selected.value ? actualDuration(selected.value.minutes) : "";
+    error.value = "";
+}, { immediate: true });
+
+function save(): void {
+    const minutes = parseActualDuration(duration.value);
+    if (minutes === null) {
+        error.value = "Bitte eine Dauer von 0:00 bis 24:00 eingeben, z. B. 7:30.";
+        return;
+    }
+    error.value = "";
+    emit("save", employeeId.value, day.value, minutes);
+}
+</script>
+
+<template>
+    <details class="settings-card review-credits">
+        <summary>Ist-Arbeitszeit erfassen</summary>
+        <p id="actual-help" class="muted">
+            Tatsächlich gearbeitete Zeit ohne Pausen pro Person und Tag eintragen.
+            Der Dienstplan und Urlaubsgutschriften bleiben getrennt. 0:00 ist eine
+            bewusste Null; ein Tag ohne Eintrag ist nicht erfasst.
+        </p>
+        <form class="form-grid actual-form" @submit.prevent="save">
+            <div class="actual-field">
+                <label for="actual-person">Person</label>
+                <select id="actual-person" v-model="employeeId">
+                    <option v-for="person in employees" :key="person.id" :value="person.id">
+                        {{ person.name }}{{ person.active ? "" : " (inaktiv)" }}
+                    </option>
+                </select>
+            </div>
+            <div class="actual-field">
+                <label for="actual-date">Datum</label>
+                <select id="actual-date" v-model="day">
+                    <option v-for="date in dates" :key="date" :value="date">{{ dateLabel(date) }}</option>
+                </select>
+            </div>
+            <div class="actual-field">
+                <label for="actual-duration">Arbeitszeit (Std:Min)</label>
+                <input id="actual-duration" v-model="duration" type="text" placeholder="z. B. 7:30"
+                    aria-describedby="actual-help" :aria-invalid="Boolean(error)" @input="error = ''" />
+            </div>
+            <div class="actual-actions">
+                <button type="submit" class="button primary" :disabled="!employeeId || !day">Ist-Zeit speichern</button>
+                <button v-if="selected" type="button" class="button secondary"
+                    @click="emit('save', employeeId, day, null)">Ist-Eintrag entfernen</button>
+            </div>
+        </form>
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <p class="muted" aria-live="polite">
+            {{ entries.length
+                ? `Erfasst in diesem Monat: ${actualDuration(total)} Std. · ${entries.length} ${entries.length === 1 ? "Tag" : "Tage"} mit Eintrag`
+                : "Für diese Person sind noch keine Ist-Zeiten erfasst." }}
+        </p>
+        <ul v-if="entries.length" class="actual-entries" aria-label="Erfasste Tage">
+            <li v-for="entry in entries" :key="entry.date">
+                <button type="button" class="button secondary"
+                    :aria-label="`Ist-Zeit am ${dateLabel(entry.date)} bearbeiten`"
+                    @click="day = entry.date">{{ dateLabel(entry.date) }} · {{ actualDuration(entry.minutes) }} Std.</button>
+            </li>
+        </ul>
+    </details>
+</template>
+
+<style scoped>
+.actual-form, .actual-actions, .actual-entries {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .55rem;
+}
+.actual-field {
+    display: grid;
+    gap: .2rem;
+    min-width: 8rem;
+}
+.actual-form select { max-width: 18rem; }
+.actual-form input { width: 9rem; }
+.actual-entries {
+    list-style: none;
+    padding: 0;
+    margin: .5rem 0 0;
+}
+</style>

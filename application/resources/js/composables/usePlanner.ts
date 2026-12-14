@@ -5,6 +5,7 @@ import {
     checkAssignments,
     daysInMonth,
 } from "../domain/constraints";
+import { losesActualWork, solverPlan, validActualMinutes } from "../domain/actualWork";
 import { assignmentAbsence } from "../domain/absences";
 import { createEmptyPlanner, loadPlanner, savePlanner } from "../domain/state";
 import { validatePlanner } from "../domain/validation";
@@ -255,6 +256,25 @@ export function usePlanner() {
             entry.creditMinutes = minutes;
         })) notice.value = "Urlaubsgutschrift bestätigt. Die geplanten Einsätze wurden nicht verändert.";
     }
+    function setActualWork(employeeId: string, date: string, minutes: number | null): void {
+        if (optimizing.value) return;
+        if (commit((draft) => {
+            if (!dateList.value.includes(date) || !draft.employees.some((person) => person.id === employeeId))
+                throw new Error("Bitte eine Person und ein Datum im sichtbaren Monat wählen.");
+            if (minutes !== null && !validActualMinutes(minutes))
+                throw new Error("Bitte 0 bis 1.440 ganze Minuten Arbeitszeit angeben.");
+            const index = draft.actualWork.findIndex((entry) => entry.employeeId === employeeId && entry.date === date);
+            if (minutes === null) {
+                if (index >= 0) draft.actualWork.splice(index, 1);
+            } else {
+                const entry = { employeeId, date, minutes };
+                if (index < 0) draft.actualWork.push(entry);
+                else draft.actualWork[index] = entry;
+            }
+        })) notice.value = minutes === null
+            ? "Ist-Zeit entfernt. Der Tag gilt wieder als nicht erfasst."
+            : "Ist-Zeit gespeichert. Der Dienstplan bleibt unverändert.";
+    }
     function upsertEmployee(item: Employee): void {
         if (
             commit((draft) => {
@@ -325,6 +345,10 @@ export function usePlanner() {
         });
     }
     function deleteEmployee(item: Employee): void {
+        if (state.value.actualWork.some((row) => row.employeeId === item.id)) {
+            error.value = "Für diese Person sind Ist-Zeiten gespeichert. Setze sie auf inaktiv, um die Historie zu behalten.";
+            return;
+        }
         if (state.value.assignments.some((row) => row.employeeId === item.id)) {
             error.value = "Person hat noch Einsätze. Zuerst diese entfernen.";
             return;
@@ -440,6 +464,7 @@ export function usePlanner() {
         const draft = state.value;
         const snapshot = clone(draft);
         const fingerprint = JSON.stringify(snapshot);
+        const plan = solverPlan(snapshot);
         diagnostic.value = null;
         notice.value = "";
         optimizing.value = true;
@@ -448,7 +473,7 @@ export function usePlanner() {
             const response = await fetch("/api/matrix/optimize", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: fromDate === null ? fingerprint : JSON.stringify({ plan: snapshot, fromDate }),
+                body: JSON.stringify(fromDate === null ? plan : { plan, fromDate }),
             });
             const payload: unknown = await response.json();
             if (typeof payload !== "object" || payload === null)
@@ -542,6 +567,8 @@ export function usePlanner() {
         try {
             const parsed: unknown = JSON.parse(await file.text());
             const candidate = validatePlanner(parsed);
+            if (losesActualWork(state.value.actualWork, candidate.actualWork) &&
+                !window.confirm("Dieser Import ersetzt oder entfernt vorhandene Ist-Zeiten. Trotzdem importieren? Wähle Abbrechen, um zuerst eine JSON-Sicherung zu exportieren.")) return;
             savePlanner(candidate);
             state.value = candidate;
             notice.value = "Neuen Plan importiert";
@@ -551,8 +578,9 @@ export function usePlanner() {
                 reason instanceof Error
                     ? reason.message
                     : "Ungültige JSON-Datei";
+        } finally {
+            input.value = "";
         }
-        input.value = "";
     }
     onMounted(() => {
         try {
@@ -595,6 +623,7 @@ export function usePlanner() {
         upsertRole,
         upsertEmployee,
         confirmVacationCredit,
+        setActualWork,
         upsertShift,
         upsertRule,
         deleteRole,

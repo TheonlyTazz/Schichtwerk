@@ -1,5 +1,7 @@
 import { monthlyTargetMinutes } from "./targets";
+import { actualWorkKey, validActualMinutes } from "./actualWork";
 import type {
+    ActualWork,
     Absence,
     Assignment,
     CoverageRule,
@@ -155,6 +157,7 @@ export function validatePlanner(input: unknown): PlannerState {
             "shifts",
             "rules",
             "assignments",
+            ...(root.schemaVersion === 11 ? ["actualWork"] : []),
             "settings",
         ],
         "planner",
@@ -168,7 +171,8 @@ export function validatePlanner(input: unknown): PlannerState {
         root.schemaVersion !== 7 &&
         root.schemaVersion !== 8 &&
         root.schemaVersion !== 9 &&
-        root.schemaVersion !== 10
+        root.schemaVersion !== 10 &&
+        root.schemaVersion !== 11
     )
         throw new Error("Unsupported schemaVersion");
     const roleValues = array(root.roles, "roles");
@@ -206,7 +210,7 @@ export function validatePlanner(input: unknown): PlannerState {
                 "constraints",
                 "unavailableDates",
                 ...(Number(root.schemaVersion) >= 9 ? ["absences"] : []),
-                ...(root.schemaVersion === 10 ? ["offWeekendAnchor"] : []),
+                ...(Number(root.schemaVersion) >= 10 ? ["offWeekendAnchor"] : []),
             ],
             `employees[${i}]`,
         );
@@ -235,7 +239,7 @@ export function validatePlanner(input: unknown): PlannerState {
             : [];
         if (new Set(absences.map((item) => item.date)).size !== absences.length)
             throw new Error("duplicate typed absence date");
-        const offWeekendAnchor = root.schemaVersion === 10 && r.offWeekendAnchor !== null
+        const offWeekendAnchor = Number(root.schemaVersion) >= 10 && r.offWeekendAnchor !== null
             ? isoDate(r.offWeekendAnchor, `employees[${i}].offWeekendAnchor`) : null;
         if (offWeekendAnchor && new Date(`${offWeekendAnchor}T00:00:00Z`).getUTCDay() !== 6)
             throw new Error("Für den Wochenendrhythmus bitte einen tatsächlich freien Samstag wählen.");
@@ -435,6 +439,20 @@ export function validatePlanner(input: unknown): PlannerState {
     );
     if (new Set(assignmentKeys).size !== assignmentKeys.length)
         throw new Error("duplicate employee/shift/date assignment");
+    const actualWork: ActualWork[] = root.schemaVersion === 11
+        ? array(root.actualWork, "actualWork").map((value, i) => {
+            const label = `actualWork[${i}]`;
+            const entry = record(value, label);
+            exact(entry, ["employeeId", "date", "minutes"], label);
+            const employeeId = string(entry.employeeId, label + ".employeeId");
+            if (!employeeSet.has(employeeId)) throw new Error(`${label}: Unbekannte Person.`);
+            const minutes = integer(entry.minutes, label + ".minutes");
+            if (!validActualMinutes(minutes)) throw new Error(`${label}: Ungültige Ist-Arbeitszeit.`);
+            return { employeeId, date: isoDate(entry.date, label + ".date"), minutes };
+        })
+        : [];
+    if (new Set(actualWork.map(actualWorkKey)).size !== actualWork.length)
+        throw new Error("Doppelte Ist-Arbeitszeit für dieselbe Person und dasselbe Datum.");
     const s = record(root.settings, "settings");
     exact(
         s,
@@ -487,13 +505,14 @@ export function validatePlanner(input: unknown): PlannerState {
     if (maxMinutesPerDay <= 0)
         throw new Error("settings.maxMinutesPerDay must be positive");
     return {
-        schemaVersion: 10,
+        schemaVersion: 11,
         month: month(root.month),
         roles,
         employees,
         shifts,
         rules,
         assignments,
+        actualWork,
         settings: {
             preferredDaysPerWeek,
             targetCalendar,

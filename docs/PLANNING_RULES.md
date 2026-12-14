@@ -129,3 +129,21 @@ Optimierung erfolgt nur auf Wunsch. Das PDF führt offene Daten zur Kontrolle au
 „Plan“ sind geplante Schichtstunden, keine erfassten Ist-Stunden. Die allgemeine
 Einschränkung der Prüfung am Monatsrand steht einmal im PDF, statt für jede Person
 eine zusätzliche Warnung zu drucken.
+
+## Ist-Arbeitszeit (Schema 11)
+
+Im Dienstplan **Ist-Arbeitszeit erfassen** öffnen, Person und Datum wählen
+und die tatsächlich gearbeitete Nettozeit als Dauer eingeben, z. B. 7:30.
+0:00 ist ein ausdrücklicher Eintrag; ohne Eintrag fehlt noch eine Erfassung.
+Pro Person und Tag gibt es einen Tageswert, auch wenn sie in mehreren
+Bereichen gearbeitet hat. Die Ist-Summe enthält nur erfasste Tage des
+angezeigten Monats, keine Urlaubsgutschrift und keine Soll- oder Planstunden.
+Vorhandene Zeiten lassen sich in der Tagesliste auswählen, korrigieren oder
+entfernen. Inaktive Mitarbeitende bleiben für ihre Historie auswählbar.
+
+Die Optimierung erhält keine Ist-Zeiten, ändert sie nicht und betrachtet
+sie nicht als neue Schichtvorgaben. Der Dienstplan und sein PDF bleiben
+Planübersichten, keine Ist-Stundenzettel. Der JSON-Export sichert sowohl
+den Plan als auch die Ist-Einträge aller Monate lokal. Beim Import wird
+gewarnt, wenn vorhandene Ist-Werte ersetzt oder entfernt würden. Die
+Eingabe leitet keine Pausen-, Zuschlags- oder Abrechnungsregeln ab.
