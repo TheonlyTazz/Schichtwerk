@@ -167,7 +167,8 @@ export function validatePlanner(input: unknown): PlannerState {
         root.schemaVersion !== 6 &&
         root.schemaVersion !== 7 &&
         root.schemaVersion !== 8 &&
-        root.schemaVersion !== 9
+        root.schemaVersion !== 9 &&
+        root.schemaVersion !== 10
     )
         throw new Error("Unsupported schemaVersion");
     const roleValues = array(root.roles, "roles");
@@ -204,7 +205,8 @@ export function validatePlanner(input: unknown): PlannerState {
                     : "targetMinutes",
                 "constraints",
                 "unavailableDates",
-                ...(root.schemaVersion === 9 ? ["absences"] : []),
+                ...(Number(root.schemaVersion) >= 9 ? ["absences"] : []),
+                ...(root.schemaVersion === 10 ? ["offWeekendAnchor"] : []),
             ],
             `employees[${i}]`,
         );
@@ -217,7 +219,7 @@ export function validatePlanner(input: unknown): PlannerState {
         ).map((d, j) => isoDate(d, `employees[${i}].unavailableDates[${j}]`));
         if (new Set(dates).size !== dates.length)
             throw new Error("duplicate unavailable date");
-        const absences: Absence[] = root.schemaVersion === 9
+        const absences: Absence[] = Number(root.schemaVersion) >= 9
             ? array(r.absences, `employees[${i}].absences`).map((value, j) => {
                 const label = `employees[${i}].absences[${j}]`;
                 const entry = record(value, label);
@@ -233,6 +235,10 @@ export function validatePlanner(input: unknown): PlannerState {
             : [];
         if (new Set(absences.map((item) => item.date)).size !== absences.length)
             throw new Error("duplicate typed absence date");
+        const offWeekendAnchor = root.schemaVersion === 10 && r.offWeekendAnchor !== null
+            ? isoDate(r.offWeekendAnchor, `employees[${i}].offWeekendAnchor`) : null;
+        if (offWeekendAnchor && new Date(`${offWeekendAnchor}T00:00:00Z`).getUTCDay() !== 6)
+            throw new Error("Für den Wochenendrhythmus bitte einen tatsächlich freien Samstag wählen.");
         const weeklyTargetMinutes = nullableInteger(
             Number(root.schemaVersion) >= 5
                 ? r.weeklyTargetMinutes
@@ -252,6 +258,7 @@ export function validatePlanner(input: unknown): PlannerState {
             ),
             unavailableDates: dates,
             absences,
+            offWeekendAnchor,
         };
     });
     const shifts: Shift[] = shiftValues.map((v, i) => {
@@ -480,7 +487,7 @@ export function validatePlanner(input: unknown): PlannerState {
     if (maxMinutesPerDay <= 0)
         throw new Error("settings.maxMinutesPerDay must be positive");
     return {
-        schemaVersion: 9,
+        schemaVersion: 10,
         month: month(root.month),
         roles,
         employees,

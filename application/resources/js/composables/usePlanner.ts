@@ -359,6 +359,7 @@ export function usePlanner() {
             constraints: blankConstraints(),
             unavailableDates: [],
             absences: [],
+            offWeekendAnchor: null,
         };
     }
     function newShift(): void {

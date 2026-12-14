@@ -27,6 +27,7 @@ export interface Employee {
     constraints: EmployeeConstraints;
     unavailableDates: string[];
     absences: Absence[];
+    offWeekendAnchor: string | null;
 }
 
 export interface Shift {
@@ -79,7 +80,7 @@ export interface PlannerSettings extends TargetCalendarSettings {
 }
 
 export interface PlannerState {
-    schemaVersion: 9;
+    schemaVersion: 10;
     month: string;
     roles: Role[];
     employees: Employee[];

@@ -142,8 +142,8 @@ def _periods(rule: JsonMap, days: Sequence[str]) -> List[Tuple[str, List[str]]]:
 def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], JsonMap]:
     _exact(state, ('schemaVersion','month','roles','employees','shifts','rules','assignments','settings'), 'planner')
     version = state.get("schemaVersion")
-    if type(version) is not int or version not in (6, 7, 8, 9):
-        raise MatrixInputError("schemaVersion must be 6, 7, 8 or 9")
+    if type(version) is not int or version not in (6, 7, 8, 9, 10):
+        raise MatrixInputError("schemaVersion must be 6, 7, 8, 9 or 10")
     month = _str(state, "month")
     days = _month_days(month)
     roles = [_map(x, "role") for x in _list(state, "roles")]
@@ -160,7 +160,7 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
             if ident in ids: raise MatrixInputError(f"duplicate id: {ident}")
             ids.add(ident)
     for e in employees:
-        _exact(e, ("id","name","roleIds","active","weeklyTargetMinutes","constraints","unavailableDates") + (("absences",) if version == 9 else ()), "employee")
+        _exact(e, ("id","name","roleIds","active","weeklyTargetMinutes","constraints","unavailableDates") + (("absences",) if version >= 9 else ()) + (("offWeekendAnchor",) if version == 10 else ()), "employee")
         _str(e, "name"); _bool(e, "active"); _constraints(_map(e.get("constraints"), "constraints"))
         er = _list(e, "roleIds")
         if not er or any(not isinstance(x, str) or not x for x in er) or len(set(er)) != len(er): raise MatrixInputError("invalid employee roleIds")
@@ -171,7 +171,10 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
         for d in _list(e, "unavailableDates"):
             if not isinstance(d, str): raise MatrixInputError("unavailableDates must contain dates")
             _date(d)
-        if version == 9:
+        if version == 10 and e["offWeekendAnchor"] is not None:
+            if _date(_str(e, "offWeekendAnchor")).isoweekday() != 6:
+                raise MatrixInputError("Für den Wochenendrhythmus bitte einen tatsächlich freien Samstag wählen.")
+        if version >= 9:
             seen_absences: Set[str] = set()
             for value in _list(e, "absences"):
                 absence = _map(value, "absence")
@@ -246,10 +249,10 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
         assignment_ids.add(cast(str, a["id"])); assignment_keys.add((eid, sid, ad))
         _date(ad)
     fields = ("minRestMinutes", "maxMinutesPerDay", "objective", "maxConsecutiveDays", "preferredDaysPerWeek")
-    if version in (7, 8, 9):
+    if version in (7, 8, 9, 10):
         fields += ("targetCalendar", "targetExcludedDates")
     _exact(settings, fields, "settings")
-    if version in (7, 8, 9):
+    if version in (7, 8, 9, 10):
         if settings["targetCalendar"] not in ("calendarDays", "weekdays"):
             raise MatrixInputError("invalid targetCalendar")
         excluded = _list(settings, "targetExcludedDates")
@@ -333,10 +336,21 @@ def _typed_absences(employee: JsonMap) -> Dict[int, str]:
             for item in cast(List[JsonMap], employee.get("absences", []))}
 
 
-def _overlapping_absence(absences: Dict[int, str], day: int, end: int) -> Optional[Tuple[str, str]]:
+def _weekend_anchor(employee: JsonMap) -> Optional[int]:
+    value = employee.get("offWeekendAnchor")
+    return _date(cast(str, value)).toordinal() if value is not None else None
+
+
+def _rotation_off(day: int, anchor: Optional[int]) -> bool:
+    return anchor is not None and (day - anchor) % 14 in (0, 1)
+
+
+def _overlapping_absence(absences: Dict[int, str], day: int, end: int, anchor: Optional[int] = None) -> Optional[Tuple[str, str]]:
     for ordinal in (day, day + 1) if end > 1440 else (day,):
         if ordinal in absences:
             return absences[ordinal], dt.date.fromordinal(ordinal).isoformat()
+        if ordinal <= dt.date.max.toordinal() and _rotation_off(ordinal, anchor):
+            return "freiem Wochenende", dt.date.fromordinal(ordinal).isoformat()
     return None
 
 
@@ -355,6 +369,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
         limits["maxConsecutiveDays"] = min(cast(int, settings["maxConsecutiveDays"]), limits["maxConsecutiveDays"]) if limits["maxConsecutiveDays"] is not None else cast(int, settings["maxConsecutiveDays"])
         effective_limits[eid] = limits
     typed_by_emp = {eid: _typed_absences(e) for eid, e in emp_map.items()}
+    anchors = {eid: _weekend_anchor(e) for eid, e in emp_map.items()}
     candidates: List[Candidate] = []
     for e in employees:
         eid = cast(str, e["id"])
@@ -365,12 +380,12 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
         for d in days:
             day = _date(d)
             ordinal = day.toordinal()
-            if d in cast(List[str], e["unavailableDates"]) or ordinal in typed_by_emp[eid] or day.isoweekday() not in allowed_days: continue
+            if d in cast(List[str], e["unavailableDates"]) or ordinal in typed_by_emp[eid] or _rotation_off(ordinal, anchors[eid]) or day.isoweekday() not in allowed_days: continue
             for s in shifts:
                 sroles = set(cast(List[str], s["roleIds"]))
                 if not s["allRoles"] and not (eroles & sroles): continue
                 mins, st, en = _candidate_minutes(s)
-                if _overlapping_absence(typed_by_emp[eid], ordinal, en): continue
+                if _overlapping_absence(typed_by_emp[eid], ordinal, en, anchors[eid]): continue
                 candidates.append(Candidate(eid, cast(str, s["id"]), d, mins, st, en))
     if len(candidates) > 500000: raise MatrixInputError("matrix exceeds solver capacity")
     n = len(candidates); rule_periods: List[Tuple[JsonMap, str, List[str]]] = []
@@ -391,7 +406,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
         if idx is None:
             code = shift_map[sid]["code"]
             _, _, end = _candidate_minutes(shift_map[sid])
-            conflict = _overlapping_absence(typed_by_emp[eid], _date(date).toordinal(), end)
+            conflict = _overlapping_absence(typed_by_emp[eid], _date(date).toordinal(), end, anchors[eid])
             reason = f"Überschneidung mit {conflict[0]} am {conflict[1]}." if conflict else "Bitte Verfügbarkeit oder Schichtfreigabe prüfen."
             lock_issues.append(_issue(f"{date}: Gesperrter Einsatz {code} ist nicht zulässig. {reason}",
                                       employeeId=eid, date=date))
@@ -690,6 +705,7 @@ def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[s
     issues: List[Dict[str, object]] = []
     intervals: Dict[str, List[Tuple[str, int, int, int]]] = {}
     typed_by_emp = {eid: _typed_absences(e) for eid, e in employee_map.items()}
+    anchors = {eid: _weekend_anchor(e) for eid, e in employee_map.items()}
     for assignment in assignments:
         eid, sid, date = _str(assignment,"employeeId"), _str(assignment,"shiftId"), _str(assignment,"date")
         ident = _str(assignment,"id")
@@ -706,7 +722,7 @@ def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[s
             issues.append(_issue("Rollenfreigabe verletzt",employeeId=eid,date=date))
         minutes,start,end = _candidate_minutes(shift)
         ordinal = _date(date).toordinal()
-        conflict = _overlapping_absence(typed_by_emp[eid], ordinal, end)
+        conflict = _overlapping_absence(typed_by_emp[eid], ordinal, end, anchors[eid])
         if conflict:
             issues.append(_issue(f"Einsatz überschneidet sich mit {conflict[0]} am {conflict[1]}.", employeeId=eid, date=date))
         absolute = ordinal*1440

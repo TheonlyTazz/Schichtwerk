@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { absenceOn, absenceLabel, assignmentAbsence } from "../../domain/absences";
+import { absenceOn, absenceLabel, assignmentAbsence, isRotationOff } from "../../domain/absences";
 import { employeeHourTotals } from "../../domain/hourTotals";
 import type { Assignment, Employee, Shift, TargetCalendarSettings } from "../../domain/types";
 import {
@@ -64,7 +64,9 @@ function forCell(
 }
 function absenceText(employee: Employee, date: string): string | undefined {
     const absence = absenceOn(employee, date);
-    return absence ? absenceLabel[absence.kind] : employee.unavailableDates.includes(date) ? "Abwesend" : undefined;
+    return absence ? absenceLabel[absence.kind]
+        : isRotationOff(date, employee.offWeekendAnchor) ? "Wochenende frei"
+        : employee.unavailableDates.includes(date) ? "Abwesend" : undefined;
 }
 function available(employee: Employee, date: string, label: string): Shift[] {
     return props.shifts.filter(
@@ -94,6 +96,12 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                     </th>
                     <th class="hours-column hours-planned">
                         Plan<small>Std./Monat</small>
+                    </th>
+                    <th class="hours-column days-off-column">
+                        Dienstfrei<small>Tage</small>
+                    </th>
+                    <th class="hours-column hours-vacation">
+                        Urlaub<small>Std. gutgeschrieben</small>
                     </th>
                     <th class="hours-column hours-difference">
                         Differenz<small>Stunden</small>
@@ -133,8 +141,14 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                         class="hours-column hours-planned"
                     >
                         {{ displayHours(entry.totals.planned) }}
-                        <small v-if="entry.totals.credited || entry.totals.unconfirmedVacationDays">
-                            +{{ displayHours(entry.totals.credited) }} h Urlaub
+                    </td>
+                    <td v-if="entry.first" :rowspan="entry.span" class="hours-column days-off-column">
+                        {{ entry.totals.daysOff }}
+                    </td>
+                    <td v-if="entry.first" :rowspan="entry.span" class="hours-column hours-vacation">
+                        {{ displayHours(entry.totals.credited) }}
+                        <small v-if="entry.totals.unconfirmedVacationDays">
+                            {{ entry.totals.unconfirmedVacationDays }} offen
                         </small>
                     </td>
                     <td
@@ -226,7 +240,7 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                     </td>
                 </tr>
                 <tr v-if="employees.length === 0">
-                    <td :colspan="dates.length + 4" class="empty-state">
+                    <td :colspan="dates.length + 6" class="empty-state">
                         Noch keine Mitarbeitenden angelegt.
                     </td>
                 </tr>

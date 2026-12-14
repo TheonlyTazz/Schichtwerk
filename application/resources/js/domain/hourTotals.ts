@@ -1,11 +1,13 @@
 import type { Assignment, Employee, Shift, TargetCalendarSettings } from "./types";
 import { monthlyTargetMinutes } from "./targets";
-import { shiftMinutes } from "./constraints";
+import { absenceOn, isRotationOff } from "./absences";
+import { daysInMonth, shiftMinutes } from "./constraints";
 
 export interface HourTotals {
     target: number | null;
     planned: number;
     credited: number;
+    daysOff: number;
     unconfirmedVacationDays: number;
     accounted: number;
     difference: number | null;
@@ -34,7 +36,12 @@ export function employeeHourTotals(
     );
     const credited = vacation.reduce((sum, entry) => sum + (entry.creditMinutes ?? 0), 0);
     const accounted = planned + credited;
+    const daysOff = daysInMonth(month).filter((date) => {
+        const absence = absenceOn(employee, date);
+        return absence ? absence.kind === "dayOff" : isRotationOff(date, employee.offWeekendAnchor);
+    }).length;
     return {
+        daysOff,
         credited,
         accounted,
         unconfirmedVacationDays: vacation.filter((entry) => entry.creditMinutes === null).length,

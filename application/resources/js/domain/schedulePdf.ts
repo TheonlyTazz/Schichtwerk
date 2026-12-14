@@ -11,7 +11,7 @@ import {
     shiftMinutes,
 } from "./constraints";
 import { employeeHourTotals } from "./hourTotals";
-import { absenceOn } from "./absences";
+import { absenceOn, isRotationOff } from "./absences";
 import { validatePlanner } from "./validation";
 
 const hours = (minutes: number): string =>
@@ -30,12 +30,12 @@ export function buildSchedulePdf(
     // Allocate the A4 landscape width explicitly so long codes wrap instead.
     const pageHorizontalMargin = 24;
     const nameWidth = 88;
-    const totalsWidth = 26;
+    const summaryWidths = [26, 26, 30, 26, 26];
     const border = 0.3;
     const padding = 2;
-    const columns = dates.length + 5;
+    const columns = dates.length + 1 + summaryWidths.length;
     const dayWidth = Math.floor((841.89 - 2 * pageHorizontalMargin - nameWidth -
-        4 * totalsWidth - columns * 2 * padding - (columns + 1) * border) / dates.length * 100) / 100;
+        summaryWidths.reduce((sum, width) => sum + width, 0) - columns * 2 * padding - (columns + 1) * border) / dates.length * 100) / 100;
     const visible = state.assignments.filter((item) =>
         item.date.startsWith(`${state.month}-`),
     );
@@ -62,15 +62,16 @@ export function buildSchedulePdf(
     const body: TableCell[][] = [
         [
             header("Mitarbeitende / Bereich"),
+            header("Soll\nh"),
+            header("Plan\nh"),
+            header("Dienstfrei\nTage"),
+            header("Urlaub\nh"),
+            header("Δ\nh"),
             ...dates.map((date) =>
                 header(
                     `${date.slice(8)}\n${new Date(`${date}T12:00:00Z`).toLocaleDateString("de-DE", { weekday: "short", timeZone: "UTC" })}`,
                 ),
             ),
-            header("Soll\nh"),
-            header("Plan\nh"),
-            header("Urlaub\nh"),
-            header("Δ\nh"),
         ],
     ];
     for (const employee of state.employees) {
@@ -93,6 +94,14 @@ export function buildSchedulePdf(
                     alignment: "left",
                 },
             ];
+            const provisional = totals.unconfirmedVacationDays > 0 ? "*" : "";
+            cells.push(
+                index === 0 && totals.target !== null ? hours(totals.target) : "",
+                index === 0 ? hours(totals.planned) : "",
+                index === 0 ? String(totals.daysOff) : "",
+                index === 0 ? hours(totals.credited) + provisional : "",
+                index === 0 && totals.difference !== null ? hours(totals.difference) + provisional : "",
+            );
             for (const date of dates) {
                 const codes = assignments
                     .filter(
@@ -121,6 +130,7 @@ export function buildSchedulePdf(
                 const absence = absenceOn(employee, date);
                 const marker = absence?.kind === "dayOff" ? "DF"
                     : absence?.kind === "vacation" ? (absence.creditMinutes === null ? "U?" : "U")
+                    : isRotationOff(date, employee.offWeekendAnchor) ? "WF"
                     : employee.unavailableDates.includes(date) ? "Abw." : null;
                 cells.push({
                     text: [...codes, ...(marker ? [marker] : [])].join("\n") || "–",
@@ -128,13 +138,6 @@ export function buildSchedulePdf(
                     fillColor: weekend ? "#edf0ed" : "#ffffff",
                 });
             }
-            const provisional = totals.unconfirmedVacationDays > 0 ? "*" : "";
-            cells.push(
-                index === 0 && totals.target !== null ? hours(totals.target) : "",
-                index === 0 ? hours(totals.planned) : "",
-                index === 0 ? hours(totals.credited) + provisional : "",
-                index === 0 && totals.difference !== null ? hours(totals.difference) + provisional : "",
-            );
             body.push(cells);
         });
     }
@@ -158,7 +161,7 @@ export function buildSchedulePdf(
                 headerRows: 1,
                 keepWithHeaderRows: 1,
                 dontBreakRows: true,
-                widths: [nameWidth, ...dates.map(() => dayWidth), totalsWidth, totalsWidth, totalsWidth, totalsWidth],
+                widths: [nameWidth, ...summaryWidths, ...dates.map(() => dayWidth)],
                 body,
             },
             layout: {
@@ -179,7 +182,7 @@ export function buildSchedulePdf(
             margin: [0, 5, 0, 12],
         });
     content.push({
-        text: "– = kein Einsatz · • = gesperrt · DF = Dienstfrei · U = Urlaub · U? = Urlaub mit offener Gutschrift · Abw. = Abwesenheit ohne Art. Stunden stehen nur in der ersten Zeile je Person. Δ = Plan + Urlaubsgutschrift − Soll. * = vorläufig; offene Gutschriften fehlen. Angaben in Dezimalstunden.",
+        text: "– = kein Einsatz · • = gesperrt · DF = Dienstfrei · WF = Wochenende frei · U = Urlaub · U? = Urlaub mit offener Gutschrift · Abw. = Abwesenheit ohne Art. Summen stehen nur in der ersten Zeile je Person. Dienstfrei zählt erfasste freie Tage und freie Wochenenden, aber keinen Urlaub. Δ = Plan + Urlaubsgutschrift − Soll. * = vorläufig; offene Gutschriften fehlen. Angaben in Dezimalstunden.",
         fontSize: 7,
         margin: [0, 8, 0, 5],
     });

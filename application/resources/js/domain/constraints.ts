@@ -234,7 +234,7 @@ export function checkAssignments(
             absentAssignments.add(a);
             issues.push({
                 severity: "error",
-                message: `${shift.code} überschneidet sich mit ${absence}.`,
+                message: `${shift.code} kann nicht geplant werden: ${absence}.`,
                 employeeId: a.employeeId,
                 date: a.date,
             });

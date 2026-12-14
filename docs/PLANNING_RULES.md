@@ -102,3 +102,20 @@ bei offenen Gutschriften vorläufig. Nur Gutschriften des angezeigten Monats fli
 ein. Die Optimierung für Vertragsziele verwendet dieselbe Differenz; Urlaub erfüllt
 keinen Mindestplatz und zählt nicht als tatsächlich geleistete Arbeit. Der Export
 ist ein Planungsentwurf, kein Nachweis geleisteter Stunden oder Urlaubskonto.
+
+## Jedes zweite Wochenende frei (Schema 10)
+
+Für jede Person kann optional ein tatsächlich freier **Samstag** gewählt werden.
+Dieser Samstag, der folgende Sonntag und jeweils beide Tage im Abstand von 14
+Kalendertagen sind gesperrt. Der Rhythmus bleibt bei Monats-, Jahres- und
+Zeitumstellungen erhalten, auch für angezeigte Monate vor dem Referenzdatum.
+Nachtschichten, die in ein freies Wochenende hineinreichen, sind nicht zulässig;
+ein Schichtende genau um Mitternacht ist erlaubt. Die jeweils anderen Wochenenden
+sind verfügbar, aber nicht automatisch zugeteilt. Beim Übernehmen eines alten
+Entwurfs ohne Referenzsamstag bleibt der Rhythmus aus, bis er ausdrücklich gewählt wird.
+
+**Soll, Plan und Dienstfrei** stehen direkt hinter dem Namen, vor dem Kalender.
+Dienstfrei zählt ausdrücklich als dienstfrei erfasste Tage und freie Tage aus
+dem Zweiwochenrhythmus, höchstens einmal pro Datum. Urlaub wird separat ausgewiesen
+und geht bei einem überlappenden freien Wochenende vor. Ein leerer Planplatz oder
+eine alte Abwesenheit ohne Art ist nicht automatisch ein dienstfreier Tag.

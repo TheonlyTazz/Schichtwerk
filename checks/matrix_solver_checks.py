@@ -71,6 +71,40 @@ def grouped_fixture():
 
 
 class MatrixChecks(unittest.TestCase):
+    def test_alternating_weekends_remain_paired_across_a_split_month(self):
+        value = fixture()
+        value["schemaVersion"] = 10
+        value["month"] = "2027-08"
+        value["settings"].update(targetCalendar="calendarDays", targetExcludedDates=[])
+        value["employees"] = [employee("rotating", absences=[], offWeekendAnchor="2027-07-31"),
+                              employee("relief", absences=[], offWeekendAnchor=None)]
+        days = ["2027-08-01", "2027-08-07", "2027-08-08", "2027-08-14", "2027-08-15"]
+        value["rules"] = [{**rule(dates=days), "staffingGroup": None}]
+        value["assignments"] = [assignment("eligible", date="2027-08-08", employeeId="rotating")]
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        days_by_person = {a["date"]:a["employeeId"] for a in result["assignments"]}
+        self.assertEqual(set(days_by_person), set(days))
+        self.assertEqual(days_by_person["2027-08-08"], "rotating")
+        for day in ("2027-08-01", "2027-08-14","2027-08-15"):
+            self.assertEqual(days_by_person[day], "relief")
+
+    def test_weekend_rotation_overnight_and_year_boundary(self):
+        value = fixture()
+        value["schemaVersion"] = 10
+        value["month"] = "2026-12"
+        value["settings"].update(targetCalendar="calendarDays", targetExcludedDates=[])
+        value["employees"] = [employee(absences=[], offWeekendAnchor="2027-01-09")]
+        value["shifts"] = [shift(start="23:00", end="00:01")]
+        value["assignments"] = [assignment("locked", date="2026-12-25")]
+        self.assertIn("freiem Wochenende am 2026-12-26", solve(value)["issues"][0]["message"])
+        self.assertTrue(any("freiem Wochenende" in issue["message"] for issue in validate_result(value, value["assignments"])))
+        value["shifts"][0]["end"] = "00:00"
+        self.assertEqual(solve(value)["status"], "optimal")
+        value["employees"][0]["offWeekendAnchor"] = "2027-01-10"
+        with self.assertRaisesRegex(ValueError, "Samstag"):
+            solve(value)
+
     def test_day_off_and_vacation_cannot_fill_sunday_requirements(self):
         value = grouped_fixture()
         value["schemaVersion"] = 9

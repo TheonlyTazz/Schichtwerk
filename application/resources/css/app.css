@@ -504,8 +504,14 @@ button:focus-visible {
 .assignment-grid .hours-planned {
     left: 230px;
 }
-.assignment-grid .hours-difference {
+.assignment-grid .days-off-column {
     left: 300px;
+}
+.assignment-grid .hours-vacation {
+    left: 370px;
+}
+.assignment-grid .hours-difference {
+    left: 440px;
     border-right: 2px solid #cad4cb;
 }
 .assignment-grid thead .hours-column {
@@ -539,3 +545,7 @@ button:focus-visible {
     white-space: nowrap;
 }
 .assignment-grid .hours-column small { display: block; }
+
+@media (max-width: 1100px) {
+    .assignment-grid .hours-column { position: static; }
+}

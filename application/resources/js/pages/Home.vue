@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from "vue";
-import { absenceLabel } from "../domain/absences";
+import { absenceLabel, isRotationOff } from "../domain/absences";
 import type { Absence, AbsenceKind } from "../domain/types";
 import { weeklyWorkdayGoals } from "../domain/goals";
 import { validatePlanner } from "../domain/validation";
@@ -92,6 +92,9 @@ async function downloadPdf(): Promise<void> {
         pdfBusy.value = false;
     }
 }
+const weekendsOff = computed(() => dateList.value.filter((day) =>
+    isRotationOff(day, employeeEdit.value?.offWeekendAnchor ?? null),
+));
 const absenceDate = ref("");
 const absenceUntil = ref("");
 const absenceKind = ref<AbsenceKind>("dayOff");
@@ -639,6 +642,25 @@ function addAbsence(): void {
                                 </option>
                             </select></label
                         >
+                        <div class="absence-editor">
+                            <p class="field-label">Wochenendrhythmus</p>
+                            <label>Freier Samstag (optional)
+                                <input type="date" :value="employeeEdit.offWeekendAnchor"
+                                    @input="employeeEdit.offWeekendAnchor = ($event.target as HTMLInputElement).value || null" />
+                            </label>
+                            <button v-if="employeeEdit.offWeekendAnchor" type="button" class="button secondary"
+                                @click="employeeEdit.offWeekendAnchor = null">Rhythmus entfernen</button>
+                            <p class="muted">
+                                Wähle einen Samstag, an dem die Person frei hat. Dieser Samstag und sein Sonntag
+                                bleiben im Zweiwochenrhythmus frei. Das andere Wochenende wird nicht automatisch belegt.
+                            </p>
+                            <p v-if="employeeEdit.offWeekendAnchor && new Date(employeeEdit.offWeekendAnchor + 'T00:00:00Z').getUTCDay() !== 6" role="alert">
+                                Bitte einen Samstag auswählen.
+                            </p>
+                            <p v-else-if="weekendsOff.length" class="muted">
+                                Frei im gewählten Monat: {{ weekendsOff.map((date) => date.slice(8)).join(", ") }}.
+                            </p>
+                        </div>
                         <div class="absence-editor">
                             <p class="field-label">Dienstfrei und Urlaub</p>
                             <div class="absence-fields">
