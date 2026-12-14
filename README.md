@@ -82,3 +82,8 @@ Täglichen Mitarbeitenden-Regeln mit einem Rollen- und Schichtfilter kann unter
 kann pro Tag und Gruppe nur einen Mindestplatz füllen, etwa bei „2 + 1“.
 Bestehende Regeln ohne Gruppe behalten ihr Verhalten. Details stehen in
 [Planungsregeln](docs/PLANNING_RULES.md#getrennte-mindestplätze-schema-8).
+
+**Dienstfrei und Urlaub:** Einzeltage und Zeiträume erfassen und bei Bedarf
+Urlaubsgutschriften je Tag hinterlegen. Plan und PDF trennen Dienststunden,
+Urlaubsgutschrift und offene Werte. Details unter
+[Planungsregeln](docs/PLANNING_RULES.md#dienstfrei-urlaub-und-stundenübersicht-schema-9).

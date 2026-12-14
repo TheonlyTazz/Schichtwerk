@@ -10,7 +10,8 @@ import {
     planningRows,
     shiftMinutes,
 } from "./constraints";
-import { monthlyTargetMinutes } from "./targets";
+import { employeeHourTotals } from "./hourTotals";
+import { absenceOn } from "./absences";
 import { validatePlanner } from "./validation";
 
 const hours = (minutes: number): string =>
@@ -57,6 +58,7 @@ export function buildSchedulePdf(
             ),
             header("Soll\nh"),
             header("Plan\nh"),
+            header("Urlaub\nh"),
             header("Δ\nh"),
         ],
     ];
@@ -66,16 +68,7 @@ export function buildSchedulePdf(
         );
         const labels = planningRows(employee, state.shifts, assignments);
         if (!labels.length) labels.push("Keine Schichtfreigabe");
-        const planned = assignments.reduce((total, item) => {
-            const shift = shifts.get(item.shiftId);
-            if (!shift) throw new Error("PDF contains an unknown shift");
-            return total + shiftMinutes(shift);
-        }, 0);
-        const target = monthlyTargetMinutes(
-            employee.weeklyTargetMinutes,
-            state.month,
-            state.settings,
-        );
+        const totals = employeeHourTotals(employee, state.month, state.shifts, assignments, state.settings);
         labels.forEach((label, index) => {
             const cells: TableCell[] = [
                 {
@@ -114,20 +107,22 @@ export function buildSchedulePdf(
                 const weekend = [0, 6].includes(
                     new Date(`${date}T12:00:00Z`).getUTCDay(),
                 );
+                const absence = absenceOn(employee, date);
+                const marker = absence?.kind === "dayOff" ? "DF"
+                    : absence?.kind === "vacation" ? (absence.creditMinutes === null ? "U?" : "U")
+                    : employee.unavailableDates.includes(date) ? "Abw." : null;
                 cells.push({
-                    text: codes.length
-                        ? codes.join("\n")
-                        : employee.unavailableDates.includes(date)
-                          ? "Abw."
-                          : "–",
+                    text: [...codes, ...(marker ? [marker] : [])].join("\n") || "–",
                     alignment: "center",
                     fillColor: weekend ? "#edf0ed" : "#ffffff",
                 });
             }
+            const provisional = totals.unconfirmedVacationDays > 0 ? "*" : "";
             cells.push(
-                index === 0 && target !== null ? hours(target) : "",
-                index === 0 ? hours(planned) : "",
-                index === 0 && target !== null ? hours(planned - target) : "",
+                index === 0 && totals.target !== null ? hours(totals.target) : "",
+                index === 0 ? hours(totals.planned) : "",
+                index === 0 ? hours(totals.credited) + provisional : "",
+                index === 0 && totals.difference !== null ? hours(totals.difference) + provisional : "",
             );
             body.push(cells);
         });
@@ -152,7 +147,7 @@ export function buildSchedulePdf(
                 headerRows: 1,
                 keepWithHeaderRows: 1,
                 dontBreakRows: true,
-                widths: [88, ...dates.map(() => "*"), 26, 26, 26],
+                widths: [88, ...dates.map(() => "*"), 26, 26, 26, 26],
                 body,
             },
             layout: {
@@ -173,12 +168,14 @@ export function buildSchedulePdf(
             margin: [0, 5, 0, 12],
         });
     content.push({
-        text: "– = kein Einsatz · • = gesperrt · Abw. = Abwesenheitstag · Soll, Plan und Δ zählen pro Person über alle Bereiche und stehen einmal in der ersten Zeile. Angaben in Dezimalstunden.",
+        text: "– = kein Einsatz · • = gesperrt · DF = Dienstfrei · U = Urlaub · U? = Urlaub mit offener Gutschrift · Abw. = Abwesenheit ohne Art. Stunden stehen nur in der ersten Zeile je Person. Δ = Plan + Urlaubsgutschrift − Soll. * = vorläufig; offene Gutschriften fehlen. Angaben in Dezimalstunden.",
         fontSize: 7,
         margin: [0, 8, 0, 5],
     });
     content.push({
-        text: "Monatssoll = Wochenstunden × Kalendertage ÷ 7. Prüfung der Arbeitszeitregeln derzeit nur innerhalb des sichtbaren Monats.",
+        text: (state.settings.targetCalendar === "weekdays"
+            ? "Monatssoll = Wochenstunden × anrechenbare Mo.–Fr.-Tage ÷ 5."
+            : "Monatssoll = Wochenstunden × Kalendertage ÷ 7.") + " Prüfung der Arbeitszeitregeln derzeit nur innerhalb des sichtbaren Monats.",
         fontSize: 7,
         margin: [0, 0, 0, 12],
     });

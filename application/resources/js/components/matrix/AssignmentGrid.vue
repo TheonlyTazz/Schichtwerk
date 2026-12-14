@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { absenceOn, absenceLabel, assignmentAbsence } from "../../domain/absences";
 import { employeeHourTotals } from "../../domain/hourTotals";
 import type { Assignment, Employee, Shift, TargetCalendarSettings } from "../../domain/types";
 import {
@@ -61,12 +62,16 @@ function forCell(
             ),
     );
 }
+function absenceText(employee: Employee, date: string): string | undefined {
+    const absence = absenceOn(employee, date);
+    return absence ? absenceLabel[absence.kind] : employee.unavailableDates.includes(date) ? "Abwesend" : undefined;
+}
 function available(employee: Employee, date: string, label: string): Shift[] {
     return props.shifts.filter(
         (shift) =>
             shift.planRow === label &&
             companionGroup(shift.id, props.shifts).every((item) =>
-                allowedForEmployee(item, employee),
+                allowedForEmployee(item, employee) && !assignmentAbsence(employee, date, item),
             ) &&
             !props.assignments.some(
                 (item) =>
@@ -88,7 +93,7 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                         Soll<small>Std./Monat</small>
                     </th>
                     <th class="hours-column hours-planned">
-                        Ist (Plan)<small>Std./Monat</small>
+                        Plan<small>Std./Monat</small>
                     </th>
                     <th class="hours-column hours-difference">
                         Differenz<small>Stunden</small>
@@ -128,6 +133,9 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                         class="hours-column hours-planned"
                     >
                         {{ displayHours(entry.totals.planned) }}
+                        <small v-if="entry.totals.credited || entry.totals.unconfirmedVacationDays">
+                            +{{ displayHours(entry.totals.credited) }} h Urlaub
+                        </small>
                     </td>
                     <td
                         v-if="entry.first"
@@ -140,6 +148,9 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                         }"
                     >
                         {{ displayHours(entry.totals.difference) }}
+                        <small v-if="entry.totals.unconfirmedVacationDays">
+                            {{ entry.totals.unconfirmedVacationDays }} Urlaubstag(e) offen
+                        </small>
                     </td>
                     <td
                         v-for="date in dates"
@@ -176,7 +187,10 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                                 ×
                             </button>
                         </div>
-                        <select
+                        <small v-if="absenceText(entry.employee, date)" class="absence-chip">
+                            {{ absenceText(entry.employee, date) }}
+                        </small>
+                        <select v-else
                             :disabled="!entry.employee.active"
                             aria-label="Dienst hinzufügen"
                             @change="

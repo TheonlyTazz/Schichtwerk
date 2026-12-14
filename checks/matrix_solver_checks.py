@@ -71,6 +71,69 @@ def grouped_fixture():
 
 
 class MatrixChecks(unittest.TestCase):
+    def test_day_off_and_vacation_cannot_fill_sunday_requirements(self):
+        value = grouped_fixture()
+        value["schemaVersion"] = 9
+        for person in value["employees"]:
+            person["absences"] = []
+        value["employees"].append(employee("third", absences=[]))
+        value["employees"].append(employee("relief", absences=[]))
+        for kind in ("dayOff", "vacation"):
+            with self.subTest(kind=kind):
+                value["employees"][-2]["absences"] = [{"date":"2027-02-07", "kind":kind, "creditMinutes":None}]
+                result = solve(value)
+                self.assertEqual(result["status"], "optimal")
+                self.assertNotIn("third", [a["employeeId"] for a in result["assignments"]])
+                value["assignments"] = [assignment("invalid", date="2027-02-07", employeeId="third")]
+                result = solve(value)
+                self.assertEqual(result["status"], "infeasible")
+                self.assertIn("Dienstfrei" if kind == "dayOff" else "Urlaub", result["issues"][0]["message"])
+                value["assignments"] = []
+
+    def test_only_confirmed_current_month_vacation_reduces_target_work(self):
+        value = fixture()
+        value["schemaVersion"] = 9
+        value["settings"].update(objective="targets", targetCalendar="calendarDays", targetExcludedDates=[])
+        person = employee(weeklyTargetMinutes=60, absences=[
+            {"date": "2027-02-01", "kind": "vacation", "creditMinutes": 120},
+            {"date": "2027-02-02", "kind": "vacation", "creditMinutes": None},
+            {"date": "2027-03-01", "kind": "vacation", "creditMinutes": 240},
+            {"date": "2027-02-03", "kind": "dayOff", "creditMinutes": None},
+        ])
+        value["employees"] = [person]
+        actual = solve(value)
+        self.assertEqual(actual["status"], "optimal")
+        self.assertEqual(actual["workingMinutes"], 120)
+        person["absences"][0]["creditMinutes"] = 0
+        self.assertEqual(solve(value)["workingMinutes"], 240)
+        person["absences"][0]["creditMinutes"] = 300
+        self.assertEqual(solve(value)["workingMinutes"], 0)
+
+    def test_overnight_into_absence_across_months_and_midnight_boundary(self):
+        value = fixture()
+        value["schemaVersion"] = 9
+        value["settings"].update(targetCalendar="calendarDays", targetExcludedDates=[])
+        value["employees"] = [employee(absences=[{"date":"2027-03-01", "kind":"vacation", "creditMinutes":0}])]
+        value["shifts"] = [shift(start="23:00", end="00:01")]
+        value["assignments"] = [assignment("locked", date="2027-02-28")]
+        self.assertIn("Urlaub am 2027-03-01", solve(value)["issues"][0]["message"])
+        self.assertTrue(any("Urlaub am 2027-03-01" in i["message"] for i in validate_result(value, value["assignments"])))
+        value["shifts"][0]["end"] = "00:00"
+        self.assertEqual(solve(value)["status"], "optimal")
+
+    def test_typed_absence_validation(self):
+        value = fixture()
+        value["schemaVersion"] = 9
+        value["settings"].update(targetCalendar="calendarDays", targetExcludedDates=[])
+        valid = {"date":"2027-02-01", "kind":"vacation", "creditMinutes":0}
+        for entries in [[valid,valid], [{**valid,"kind":"dayOff"}], [{**valid,"kind":"unknown"}],
+                        [{**valid,"creditMinutes":1441}], [{**valid,"creditMinutes":True}],
+                        [{**valid,"date":"2027-02-29"}]]:
+            with self.subTest(entries=entries):
+                value["employees"] = [employee(absences=entries)]
+                with self.assertRaises(ValueError):
+                    solve(value)
+
     def test_grouped_two_plus_one_needs_three_people_on_sunday(self):
         value = grouped_fixture()
         day = "2027-02-07"

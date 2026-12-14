@@ -4,7 +4,7 @@ import type { PlannerState } from "../application/resources/js/domain/types";
 
 const state: PlannerState = createEmptyPlanner();
 state.month = "2026-12";
-state.employees = [{id: "synthetic", name: "Prüfperson ÄÖÜ", roleIds: [state.roles[0].id], active: true, weeklyTargetMinutes: 2310, constraints: {maxConsecutiveDays: null, maxDaysPerWeek: null, maxMinutesPerWeek: null, allowedWeekdays: [1,2,3,4,5,6,7]}, unavailableDates: ["2026-12-24"]}];
+state.employees = [{id: "synthetic", name: "Prüfperson ÄÖÜ", roleIds: [state.roles[0].id], active: true, weeklyTargetMinutes: 2310, constraints: {maxConsecutiveDays: null, maxDaysPerWeek: null, maxMinutesPerWeek: null, allowedWeekdays: [1,2,3,4,5,6,7]}, unavailableDates: ["2026-12-24"], absences: [{date:"2026-12-21",kind:"vacation",creditMinutes:375},{date:"2026-12-22",kind:"dayOff",creditMinutes:null},{date:"2026-12-23",kind:"vacation",creditMinutes:null}]}];
 state.shifts = [
     {id: "am", code: "AM", name: "Operativer Dienst", start: "08:00", end: "10:00", breakMinutes: 0, allRoles: true, roleIds: [], planRow: "Operativ", companionShiftIds: ["admin"]},
     {id: "admin", code: "AD", name: "Verwaltung", start: "10:00", end: "10:30", breakMinutes: 0, allRoles: true, roleIds: [], planRow: "Verwaltung", companionShiftIds: ["am"]},
@@ -15,7 +15,7 @@ const before = JSON.stringify(state);
 export const sampleDocument = buildSchedulePdf(state, new Date("2026-12-14T12:00:00Z"));
 if (JSON.stringify(state) !== before) throw new Error("PDF export changed the planner");
 const content = JSON.stringify(sampleDocument.content);
-for (const expected of ["Operativ", "Verwaltung", "170,5", "AM•", "EX", "Abw.", "31", "Prüfperson ÄÖÜ"]) {
+for (const expected of ["Operativ", "Verwaltung", "170,5", "AM•", "EX", "Abw.", "DF", "U?", "6,25*", "-161,25*", "31", "Prüfperson ÄÖÜ"]) {
     if (!content.includes(expected)) throw new Error(`Missing PDF content: ${expected}`);
 }
 state.settings.targetCalendar = "weekdays";

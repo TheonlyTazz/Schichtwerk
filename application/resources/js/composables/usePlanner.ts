@@ -5,6 +5,7 @@ import {
     checkAssignments,
     daysInMonth,
 } from "../domain/constraints";
+import { assignmentAbsence } from "../domain/absences";
 import { createEmptyPlanner, loadPlanner, savePlanner } from "../domain/state";
 import { validatePlanner } from "../domain/validation";
 import { optimizationDiagnostics } from "../domain/optimizationDiagnostics";
@@ -161,6 +162,11 @@ export function usePlanner() {
         ) {
             error.value =
                 "Person ist nicht fuer alle Schichten der Kombination freigegeben.";
+            return;
+        }
+        const conflict = group.map((shift) => assignmentAbsence(employee, date, shift)).find(Boolean);
+        if (conflict) {
+            error.value = `Einsatz nicht hinzugefügt: ${conflict}.`;
             return;
         }
         commit((draft) => {
@@ -352,6 +358,7 @@ export function usePlanner() {
             weeklyTargetMinutes: null,
             constraints: blankConstraints(),
             unavailableDates: [],
+            absences: [],
         };
     }
     function newShift(): void {

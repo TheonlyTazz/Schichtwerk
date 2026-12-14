@@ -80,3 +80,25 @@ Der Optimierer prüft zunächst, wie viele Plätze mit den grundsätzlich berech
 Personen besetzbar sind. Bei einem nachgewiesenen Engpass zeigt er Datum, Gruppe und
 Mindestfehlzahl. Die Planprüfung prüft die tatsächlichen Einsätze separat. Beide können
 passende Personen umverteilen, statt nach Reihenfolge der Regeln zu entscheiden.
+
+## Dienstfrei, Urlaub und Stundenübersicht (Schema 9)
+
+Im Mitarbeitenden-Editor ein Datum oder einen zusammenhängenden Zeitraum eintragen
+und **Dienstfrei** oder **Urlaub** wählen. Zeiträume umfassen alle gewählten Kalendertage;
+ein einzelner Eintrag kann später geändert oder entfernt werden. Bei Urlaub ist die
+Stundengutschrift optional und wird in ganzen Minuten **je Tag** erfasst. Leere Eingabe
+bedeutet „offen“, die Zahl 0 bestätigt ausdrücklich „keine Gutschrift“. Das Programm
+leitet keine Stunden aus Wochenende, Vertrag oder früheren Plänen ab.
+
+Beide Arten sperren eine Zuweisung, auch bei einer Nachtschicht, die nach Mitternacht
+in den gesperrten Tag hineinreicht. Ein Ende genau um Mitternacht ist kein Konflikt.
+Bestehende Entwürfe werden nicht heimlich gelöscht. Kollidierende Sperren werden
+gemeldet und müssen vor erfolgreicher Neuplanung geklärt werden. Alte Abwesenheitstage
+bleiben neutrale Sperren, bis die planende Person sie klassifiziert.
+
+Im Dienstplan und PDF bleiben Arbeitsstunden und bestätigte Urlaubsgutschrift
+getrennt. Die Differenz lautet **Plan + bestätigte Urlaubsgutschrift − Soll** und ist
+bei offenen Gutschriften vorläufig. Nur Gutschriften des angezeigten Monats fließen
+ein. Die Optimierung für Vertragsziele verwendet dieselbe Differenz; Urlaub erfüllt
+keinen Mindestplatz und zählt nicht als tatsächlich geleistete Arbeit. Der Export
+ist ein Planungsentwurf, kein Nachweis geleisteter Stunden oder Urlaubskonto.

@@ -23,7 +23,7 @@ Ein Rebuild ist nach Frontend- oder Solveränderungen erforderlich. Es gibt kein
 
 ## Daten
 
-Der neue Zustand hat schemaVersion 8 und den Browser-Schlüssel schichtwerk.matrix.v2. Er enthält keinerlei alten Dienstplan oder Historie. Der obsolete Schlüssel schichtwerk.v1 wird nach erfolgreichem Speichern des neuen Zustands entfernt. Beschädigte neue Daten werden als Fehler gemeldet und nicht durch leere Standarddaten ersetzt.
+Der neue Zustand hat schemaVersion 9 und den Browser-Schlüssel schichtwerk.matrix.v2. Er enthält keinerlei alten Dienstplan oder Historie. Der obsolete Schlüssel schichtwerk.v1 wird nach erfolgreichem Speichern des neuen Zustands entfernt. Beschädigte neue Daten werden als Fehler gemeldet und nicht durch leere Standarddaten ersetzt.
 
 Jeder Browser-Ursprung hat einen eigenen Speicher. localhost und 127.0.0.1 teilen ihn nicht. JSON-Export dient der lokalen Sicherung; Matrix-JSON der Versionen 2 bis 8 wird validiert und beim Import auf Schema 8 gebracht. Bei versehentlicher Löschung des Browserprofils gibt es keine zentrale Wiederherstellung. Es werden keine alten Mitarbeiterdaten automatisch importiert.
 

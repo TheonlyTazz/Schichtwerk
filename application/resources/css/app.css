@@ -526,3 +526,16 @@ button:focus-visible {
         position: static;
     }
 }
+
+.absence-editor { grid-column: 1 / -1; }
+.absence-fields { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+.absence-editor li { margin-block: .4rem; }
+.assignment-grid .absence-chip {
+    display: inline-block;
+    border-radius: .25rem;
+    padding: .2rem .35rem;
+    background: #e8eee8;
+    color: #233d33;
+    white-space: nowrap;
+}
+.assignment-grid .hours-column small { display: block; }

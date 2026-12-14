@@ -1,5 +1,6 @@
 import { monthlyTargetMinutes } from "./targets";
 import type {
+    Absence,
     Assignment,
     CoverageRule,
     Employee,
@@ -165,7 +166,8 @@ export function validatePlanner(input: unknown): PlannerState {
         root.schemaVersion !== 5 &&
         root.schemaVersion !== 6 &&
         root.schemaVersion !== 7 &&
-        root.schemaVersion !== 8
+        root.schemaVersion !== 8 &&
+        root.schemaVersion !== 9
     )
         throw new Error("Unsupported schemaVersion");
     const roleValues = array(root.roles, "roles");
@@ -202,6 +204,7 @@ export function validatePlanner(input: unknown): PlannerState {
                     : "targetMinutes",
                 "constraints",
                 "unavailableDates",
+                ...(root.schemaVersion === 9 ? ["absences"] : []),
             ],
             `employees[${i}]`,
         );
@@ -214,6 +217,22 @@ export function validatePlanner(input: unknown): PlannerState {
         ).map((d, j) => isoDate(d, `employees[${i}].unavailableDates[${j}]`));
         if (new Set(dates).size !== dates.length)
             throw new Error("duplicate unavailable date");
+        const absences: Absence[] = root.schemaVersion === 9
+            ? array(r.absences, `employees[${i}].absences`).map((value, j) => {
+                const label = `employees[${i}].absences[${j}]`;
+                const entry = record(value, label);
+                exact(entry, ["date", "kind", "creditMinutes"], label);
+                const date = isoDate(entry.date, label + ".date");
+                const kind = entry.kind;
+                const creditMinutes = nullableInteger(entry.creditMinutes, label + ".creditMinutes");
+                if ((kind !== "dayOff" && kind !== "vacation") ||
+                    (creditMinutes !== null && (kind === "dayOff" || creditMinutes > 1440)))
+                    throw new Error(`${label} has an invalid absence type or credit`);
+                return {date, kind, creditMinutes};
+            })
+            : [];
+        if (new Set(absences.map((item) => item.date)).size !== absences.length)
+            throw new Error("duplicate typed absence date");
         const weeklyTargetMinutes = nullableInteger(
             Number(root.schemaVersion) >= 5
                 ? r.weeklyTargetMinutes
@@ -232,6 +251,7 @@ export function validatePlanner(input: unknown): PlannerState {
                 `employees[${i}].constraints`,
             ),
             unavailableDates: dates,
+            absences,
         };
     });
     const shifts: Shift[] = shiftValues.map((v, i) => {
@@ -331,7 +351,7 @@ export function validatePlanner(input: unknown): PlannerState {
                 "shiftIds",
                 "weekdays",
                 "dates",
-                ...(root.schemaVersion === 8 ? ["staffingGroup"] : []),
+                ...(Number(root.schemaVersion) >= 8 ? ["staffingGroup"] : []),
             ],
             `rules[${i}]`,
         );
@@ -354,7 +374,7 @@ export function validatePlanner(input: unknown): PlannerState {
             shiftIds.some((id) => !shiftSet.has(id))
         )
             throw new Error("rule references unknown ID");
-        const staffingGroup = root.schemaVersion === 8 && r.staffingGroup !== null
+        const staffingGroup = Number(root.schemaVersion) >= 8 && r.staffingGroup !== null
             ? string(r.staffingGroup, `rules[${i}].staffingGroup`) : null;
         if (staffingGroup !== null && (
             staffingGroup.trim() !== staffingGroup || !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(staffingGroup) || scope !== "day"
@@ -460,7 +480,7 @@ export function validatePlanner(input: unknown): PlannerState {
     if (maxMinutesPerDay <= 0)
         throw new Error("settings.maxMinutesPerDay must be positive");
     return {
-        schemaVersion: 8,
+        schemaVersion: 9,
         month: month(root.month),
         roles,
         employees,

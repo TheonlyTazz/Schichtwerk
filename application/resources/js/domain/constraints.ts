@@ -1,3 +1,4 @@
+import { assignmentAbsence } from "./absences";
 import type {
     Assignment,
     Employee,
@@ -181,6 +182,7 @@ export function checkAssignments(
                 "Cross-month assignments are retained but hard checks cover only the visible month",
         });
     const seen = new Set<string>();
+    const absentAssignments = new Set<Assignment>();
     const intervals = new Map<string, Interval[]>();
     for (const a of visible) {
         const employee = employeeById.get(a.employeeId),
@@ -227,13 +229,16 @@ export function checkAssignments(
                 employeeId: a.employeeId,
                 date: a.date,
             });
-        if (employee.unavailableDates.includes(a.date))
+        const absence = assignmentAbsence(employee, a.date, shift);
+        if (absence) {
+            absentAssignments.add(a);
             issues.push({
                 severity: "error",
-                message: "Employee is unavailable on this date",
+                message: `${shift.code} überschneidet sich mit ${absence}.`,
                 employeeId: a.employeeId,
                 date: a.date,
             });
+        }
         const constraints = effectiveConstraints(
             employee,
             state.roles,
@@ -415,8 +420,10 @@ export function checkAssignments(
                             rule.shiftIds.includes(s.id))
                     );
                 });
-            const people = new Set(matches.map((a) => a.employeeId));
-            const count = rule.metric === "employees" ? people.size : matches.length;
+            const staffed = matches.filter((a) => !absentAssignments.has(a));
+            const people = new Set(staffed.map((a) => a.employeeId));
+            const below = (rule.metric === "employees" ? people.size : staffed.length);
+            const above = rule.metric === "employees" ? new Set(matches.map((a) => a.employeeId)).size : matches.length;
             if (rule.staffingGroup !== null && rule.min !== null) {
                 const key = `${period.label}:${rule.staffingGroup}`;
                 const entry = staffing.get(key) ?? { date: period.label, group: rule.staffingGroup, needs: [] };
@@ -424,12 +431,12 @@ export function checkAssignments(
                 staffing.set(key, entry);
             }
             if (
-                (rule.staffingGroup === null && rule.min !== null && count < rule.min) ||
-                (rule.max !== null && count > rule.max)
+                (rule.staffingGroup === null && rule.min !== null && below < rule.min) ||
+                (rule.max !== null && above > rule.max)
             )
                 issues.push({
                     severity: "error",
-                    message: `Coverage rule ${rule.name} violated for ${period.label}: ${count}`,
+                    message: `Coverage rule ${rule.name} violated for ${period.label}: ${rule.max !== null && above > rule.max ? above : below}`,
                     ruleId: rule.id,
                 });
             if (

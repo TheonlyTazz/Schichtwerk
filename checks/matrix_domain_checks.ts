@@ -1,4 +1,5 @@
 import { optimizationDiagnostics } from "../application/resources/js/domain/optimizationDiagnostics";
+import { assignmentAbsence } from "../application/resources/js/domain/absences";
 import { employeeHourTotals } from "../application/resources/js/domain/hourTotals";
 import { weeklyWorkdayGoals } from "../application/resources/js/domain/goals";
 import { monthlyTargetMinutes } from "../application/resources/js/domain/targets";
@@ -38,7 +39,7 @@ function fixture(): PlannerState {
     const state = createEmptyPlanner();
     state.month = '2027-02';
     state.employees = [{ id: 'employee-one', name: 'Synthetic employee', roleIds: [state.roles[0].id, state.roles[1].id], active: true,
-        weeklyTargetMinutes: null, constraints: { maxConsecutiveDays: null, maxDaysPerWeek: null, maxMinutesPerWeek: null, allowedWeekdays: [1, 2, 3, 4, 5, 6, 7] }, unavailableDates: [] }];
+        weeklyTargetMinutes: null, constraints: { maxConsecutiveDays: null, maxDaysPerWeek: null, maxMinutesPerWeek: null, allowedWeekdays: [1, 2, 3, 4, 5, 6, 7] }, unavailableDates: [], absences: [] }];
     state.shifts = [{ id: 'morning', code: 'AM', name: 'Morning', start: '08:00', end: '10:00', planRow: 'Operativ', companionShiftIds: [], breakMinutes: 0, allRoles: false, roleIds: [state.roles[0].id] },
         { id: 'afternoon', code: 'PM', name: 'Afternoon', start: '10:00', end: '12:00', planRow: 'Operativ', companionShiftIds: [], breakMinutes: 0, allRoles: true, roleIds: [] }];
     return state;
@@ -74,6 +75,7 @@ grouped.assignments.push({...assignment(early), id: "distinct-early", employeeId
 assert(checkAssignments(validatePlanner(grouped)).every(issue => issue.severity !== "error"), "Matching can credit flexible worker to late instead");
 const oldGroupShape = JSON.parse(JSON.stringify(grouped));
 oldGroupShape.schemaVersion = 7;
+for (const item of oldGroupShape.employees) delete item.absences;
 oldGroupShape.rules.forEach((value: Record<string, unknown>) => delete value.staffingGroup);
 assert(validatePlanner(oldGroupShape).rules.every(rule => rule.staffingGroup === null), "Schema 7 rules remain independent");
 grouped.rules[0].roleIds = [];
@@ -124,6 +126,7 @@ globalState.assignments.pop();
 assert(!checkAssignments(globalState).some(issue => issue.severity === 'error'), 'Eleven consecutive days allowed');
 const previous = JSON.parse(JSON.stringify(globalState)) as {schemaVersion: number; settings: Record<string, unknown>; employees: Record<string, unknown>[]; shifts: Record<string, unknown>[]};
 previous.schemaVersion = 2;
+for (const item of previous.employees) delete item.absences;
 previous.employees.forEach(employee => {employee.targetMinutes = employee.weeklyTargetMinutes; delete employee.weeklyTargetMinutes;});
 previous.shifts.forEach(shift => {delete shift.planRow; delete shift.companionShiftIds;});
 delete previous.settings.maxConsecutiveDays;
@@ -131,7 +134,7 @@ delete previous.settings.preferredDaysPerWeek;
 delete previous.settings.targetCalendar;
 delete previous.settings.targetExcludedDates;
 const upgraded = validatePlanner(previous);
-assert(upgraded.schemaVersion === 8 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
+assert(upgraded.schemaVersion === 9 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
 
 const combined = fixture();
 combined.shifts[0].companionShiftIds = ['afternoon'];
@@ -157,6 +160,7 @@ assert(monthlyTargetMinutes(0, '2026-12') === 0, 'Zero target remains zero');
 rejects(() => monthlyTargetMinutes(10, '2026-13'), 'Bad month rejected');
 const legacyWeekly = JSON.parse(JSON.stringify(fixture())) as {schemaVersion: number; settings: Record<string, unknown>; employees: Record<string, unknown>[]};
 legacyWeekly.schemaVersion = 4;
+for (const item of legacyWeekly.employees) delete item.absences;
 delete legacyWeekly.settings.preferredDaysPerWeek;
 delete legacyWeekly.settings.targetCalendar;
 delete legacyWeekly.settings.targetExcludedDates;
@@ -181,10 +185,11 @@ assert(workdays.length===4 && workdays[0].actual===1 && workdays[0].target===5,'
 const calendarFixture = fixture();
 const schema6 = JSON.parse(JSON.stringify(calendarFixture));
 schema6.schemaVersion = 6;
+for (const item of schema6.employees) delete item.absences;
 delete schema6.settings.targetCalendar;
 delete schema6.settings.targetExcludedDates;
 const migrated = validatePlanner(schema6);
-assert(migrated.schemaVersion === 8 && migrated.settings.targetCalendar === "calendarDays" && migrated.settings.targetExcludedDates.length === 0, "Previous planner keeps its calendar-day policy");
+assert(migrated.schemaVersion === 9 && migrated.settings.targetCalendar === "calendarDays" && migrated.settings.targetExcludedDates.length === 0, "Previous planner keeps its calendar-day policy");
 calendarFixture.settings.targetCalendar = "weekdays";
 calendarFixture.settings.targetExcludedDates = ["2027-03-01", "2027-02-01", "2027-02-06"];
 assert(validatePlanner(calendarFixture).settings.targetExcludedDates.join(",") === "2027-02-01,2027-02-06,2027-03-01", "Exclusions sorted and retained across months");
@@ -206,3 +211,35 @@ assert(optimizerMessages.length === 2, "Unusable solver diagnostics ignored");
 assert(optimizerMessages[0].message === "Eine Person fehlt" && optimizerMessages[0].employeeId === diagnosticFixture.employees[0].id && optimizerMessages[0].ruleId === undefined, "Diagnostic metadata validated");
 assert(optimizerMessages[1].date === undefined, "Diagnostics tied to the submitted month");
 assert(optimizationDiagnostics(Array(100).fill({message: "Repeated"}), diagnosticFixture).length === 20, "Solver diagnostics bounded");
+
+const person = totalsState.employees[0];
+person.absences = [
+    {date: "2027-02-02", kind: "vacation", creditMinutes: 375},
+    {date: "2027-02-03", kind: "vacation", creditMinutes: null},
+    {date: "2027-02-04", kind: "vacation", creditMinutes: 0},
+    {date: "2027-02-05", kind: "dayOff", creditMinutes: null},
+    {date: "2027-03-01", kind: "vacation", creditMinutes: 720},
+];
+const t = employeeHourTotals(person, totalsState.month, totalsState.shifts, totalsState.assignments);
+assert(t.planned === 240 && t.credited === 375 && t.accounted === 615 && t.difference === -1785 && t.unconfirmedVacationDays === 1,
+    "Count only confirmed in-month vacation credit; distinguish unknown and confirmed zero");
+const overnight = {...totalsState.shifts[0], start: "23:00", end: "00:01"};
+assert(assignmentAbsence(person, "2027-02-28", overnight)?.includes("2027-03-01"), "Block an overnight shift into next month");
+assert(!assignmentAbsence(person, "2027-02-28", {...overnight, end:"00:00"}), "Ending at midnight does not touch the next day");
+const old = JSON.parse(JSON.stringify(totalsState));
+old.schemaVersion = 8; delete old.employees[0].absences;
+old.employees[0].unavailableDates = ["2027-02-07"];
+const upgradedAbsences = validatePlanner(old).employees[0];
+assert(upgradedAbsences.unavailableDates[0] === "2027-02-07" && upgradedAbsences.absences.length === 0,
+    "Never guess whether existing absences are days off or vacation");
+for (const bad of [
+    [{date:"2027-02-01",kind:"dayOff",creditMinutes:0}],
+    [{date:"2027-02-01",kind:"vacation",creditMinutes:1441}],
+    [{date:"2027-02-29",kind:"vacation",creditMinutes:0}],
+    [person.absences[0],person.absences[0]],
+]) {
+    let rejected = false;
+    try { validatePlanner({...totalsState, employees: [{...person, absences: bad}]}); } catch { rejected = true; }
+    assert(rejected, "Reject duplicate, invalid or misleading absence data");
+}
+console.log("Synthetic absence checks passed.");

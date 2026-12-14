@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
+import { absenceLabel } from "../domain/absences";
+import type { Absence, AbsenceKind } from "../domain/types";
 import { weeklyWorkdayGoals } from "../domain/goals";
 import { validatePlanner } from "../domain/validation";
 import { monthlyTargetMinutes } from "../domain/targets";
@@ -91,6 +93,27 @@ async function downloadPdf(): Promise<void> {
     }
 }
 const absenceDate = ref("");
+const absenceUntil = ref("");
+const absenceKind = ref<AbsenceKind>("dayOff");
+const vacationCredit = ref<number | null>(null);
+const replacingDate = ref<string | null>(null);
+const absenceError = ref("");
+function resetAbsence(): void {
+    absenceDate.value = "";
+    absenceUntil.value = "";
+    absenceKind.value = "dayOff";
+    vacationCredit.value = null;
+    replacingDate.value = null;
+    absenceError.value = "";
+}
+watch(employeeEdit, resetAbsence);
+function editAbsence(entry: Absence): void {
+    resetAbsence();
+    absenceDate.value = entry.date;
+    absenceKind.value = entry.kind;
+    vacationCredit.value = entry.creditMinutes;
+    replacingDate.value = entry.date;
+}
 function hours(minutes: number | null): number | null {
     return minutes === null ? null : Number((minutes / 60).toFixed(4));
 }
@@ -98,13 +121,41 @@ function hoursInput(event: Event): number | null {
     const value = nullableInput(event);
     return value === null ? null : Math.round(value * 60);
 }
+function removeAbsence(date: string): void {
+    const list = employeeEdit.value?.absences;
+    const index = list?.findIndex((entry) => entry.date === date) ?? -1;
+    if (index >= 0) list?.splice(index, 1);
+    if (replacingDate.value === date) resetAbsence();
+}
 function addAbsence(): void {
     if (!employeeEdit.value || !absenceDate.value) return;
-    if (!employeeEdit.value.unavailableDates.includes(absenceDate.value)) {
-        employeeEdit.value.unavailableDates.push(absenceDate.value);
-        employeeEdit.value.unavailableDates.sort();
+    absenceError.value = "";
+    const from = Date.parse(`${absenceDate.value}T00:00:00Z`);
+    const through = Date.parse(`${absenceUntil.value || absenceDate.value}T00:00:00Z`);
+    const days = (through - from) / 86_400_000 + 1;
+    if (!Number.isInteger(days) || days < 1 || days > 366) {
+        absenceError.value = "Bitte einen Zeitraum von 1 bis 366 Tagen wählen.";
+        return;
     }
-    absenceDate.value = "";
+    const credit = absenceKind.value === "vacation" ? vacationCredit.value : null;
+    if (credit !== null && (!Number.isInteger(credit) || credit < 0 || credit > 1440)) {
+        absenceError.value = "Bitte 0 bis 1.440 ganze Minuten für die Gutschrift eingeben.";
+        return;
+    }
+    const requested = Array.from({length: days}, (_, i) =>
+        new Date(from + i * 86_400_000).toISOString().slice(0, 10));
+    const retained = employeeEdit.value.absences
+        .filter((entry) => entry.date !== replacingDate.value)
+        .map((entry) => ({...entry}));
+    const conflict = retained.find((entry) => requested.includes(entry.date));
+    if (conflict) {
+        absenceError.value = `Für ${conflict.date} gibt es bereits einen Eintrag. Bitte zuerst bearbeiten oder entfernen.`;
+        return;
+    }
+    employeeEdit.value.absences = [...retained, ...requested.map((date) =>
+        ({date, kind: absenceKind.value, creditMinutes: credit}))].sort((a,b) => a.date.localeCompare(b.date));
+    employeeEdit.value.unavailableDates = employeeEdit.value.unavailableDates.filter((date) => !requested.includes(date));
+    resetAbsence();
 }
 </script>
 <template>
@@ -588,43 +639,46 @@ function addAbsence(): void {
                                 </option>
                             </select></label
                         >
-                        <div>
-                            <label
-                                >Abwesenheitstag<input
-                                    v-model="absenceDate"
-                                    type="date"
-                            /></label>
-                            <button
-                                type="button"
-                                class="button secondary"
-                                :disabled="!absenceDate"
-                                @click="addAbsence"
-                            >
-                                Tag hinzufügen
-                            </button>
+                        <div class="absence-editor">
+                            <p class="field-label">Dienstfrei und Urlaub</p>
+                            <div class="absence-fields">
+                                <label><span id="absence-kind-label">Art</span>
+                                    <select v-model="absenceKind" aria-labelledby="absence-kind-label">
+                                        <option value="dayOff">Dienstfrei</option>
+                                        <option value="vacation">Urlaub</option>
+                                    </select>
+                                </label>
+                                <label>Erster Tag<input v-model="absenceDate" type="date" /></label>
+                                <label v-if="!replacingDate">Letzter Tag (optional)<input v-model="absenceUntil" type="date" /></label>
+                                <label v-if="absenceKind === 'vacation'">Gutschrift je Tag (Minuten)
+                                    <input type="number" min="0" max="1440" step="1" placeholder="Offen"
+                                        :value="vacationCredit" @input="vacationCredit = nullableInput($event)" />
+                                </label>
+                            </div>
                             <p class="muted">
-                                An diesen Tagen wird die Person nicht
-                                eingeplant. Eine Stundengutschrift für Urlaub
-                                oder Krankheit ist damit nicht festgelegt.
+                                Beide Arten sperren den Dienst. Ein Zeitraum gilt für alle Kalendertage, auch am Wochenende.
+                                Bei Urlaub bedeutet ein leeres Feld „offen“; 0 bestätigt, dass keine Stunden gutgeschrieben werden.
                             </p>
-                            <ul>
-                                <li
-                                    v-for="date in employeeEdit.unavailableDates"
-                                    :key="date"
-                                >
-                                    {{ date.split("-").reverse().join(".") }}
-                                    <button
-                                        type="button"
-                                        :aria-label="`Abwesenheit am ${date} entfernen`"
-                                        @click="
-                                            employeeEdit.unavailableDates =
-                                                employeeEdit.unavailableDates.filter(
-                                                    (item) => item !== date,
-                                                )
-                                        "
-                                    >
-                                        Entfernen
-                                    </button>
+                            <p v-if="absenceError" role="alert">{{ absenceError }}</p>
+                            <button type="button" class="button secondary" :disabled="!absenceDate" @click="addAbsence">
+                                {{ replacingDate ? "Änderung übernehmen" : "Abwesenheit hinzufügen" }}
+                            </button>
+                            <button v-if="replacingDate" type="button" class="button secondary" @click="resetAbsence">Abbrechen</button>
+                            <ul v-if="employeeEdit.absences.length || employeeEdit.unavailableDates.length">
+                                <li v-for="entry in employeeEdit.absences" :key="'typed:' + entry.date">
+                                    {{ entry.date.split("-").reverse().join(".") }} · {{ absenceLabel[entry.kind] }}
+                                    <template v-if="entry.kind === 'vacation'">
+                                        · {{ entry.creditMinutes === null ? "Gutschrift offen" : entry.creditMinutes + " Min. Gutschrift" }}
+                                    </template>
+                                    <button type="button" :aria-label="`Abwesenheit am ${entry.date} bearbeiten`" @click="editAbsence(entry)">Bearbeiten</button>
+                                    <button type="button" :aria-label="`Abwesenheit am ${entry.date} entfernen`"
+                                        @click="removeAbsence(entry.date)">Entfernen</button>
+                                </li>
+                                <li v-for="date in employeeEdit.unavailableDates.filter((date) => !employeeEdit?.absences.some((entry) => entry.date === date))" :key="date">
+                                    {{ date.split("-").reverse().join(".") }} · Abwesenheit (ohne Art)
+                                    <button type="button" :aria-label="`Abwesenheit am ${date} klassifizieren`" @click="resetAbsence(); absenceDate = date">Art wählen</button>
+                                    <button type="button" :aria-label="`Abwesenheit am ${date} entfernen`"
+                                        @click="employeeEdit.unavailableDates = employeeEdit.unavailableDates.filter((item) => item !== date)">Entfernen</button>
                                 </li>
                             </ul>
                         </div>

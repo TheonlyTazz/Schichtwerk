@@ -11,6 +11,13 @@ export interface Role {
     constraints: EmployeeConstraints;
 }
 
+export type AbsenceKind = "dayOff" | "vacation";
+export interface Absence {
+    date: string;
+    kind: AbsenceKind;
+    creditMinutes: number | null;
+}
+
 export interface Employee {
     id: string;
     name: string;
@@ -19,6 +26,7 @@ export interface Employee {
     weeklyTargetMinutes: number | null;
     constraints: EmployeeConstraints;
     unavailableDates: string[];
+    absences: Absence[];
 }
 
 export interface Shift {
@@ -71,7 +79,7 @@ export interface PlannerSettings extends TargetCalendarSettings {
 }
 
 export interface PlannerState {
-    schemaVersion: 8;
+    schemaVersion: 9;
     month: string;
     roles: Role[];
     employees: Employee[];

@@ -5,6 +5,9 @@ import { shiftMinutes } from "./constraints";
 export interface HourTotals {
     target: number | null;
     planned: number;
+    credited: number;
+    unconfirmedVacationDays: number;
+    accounted: number;
     difference: number | null;
 }
 export function employeeHourTotals(
@@ -26,9 +29,17 @@ export function employeeHourTotals(
             if (!shift) throw new Error("Unknown shift in hour totals");
             return total + shiftMinutes(shift);
         }, 0);
+    const vacation = employee.absences.filter((entry) =>
+        entry.kind === "vacation" && entry.date.startsWith(`${month}-`),
+    );
+    const credited = vacation.reduce((sum, entry) => sum + (entry.creditMinutes ?? 0), 0);
+    const accounted = planned + credited;
     return {
+        credited,
+        accounted,
+        unconfirmedVacationDays: vacation.filter((entry) => entry.creditMinutes === null).length,
         target,
         planned,
-        difference: target === null ? null : planned - target,
+        difference: target === null ? null : accounted - target,
     };
 }
