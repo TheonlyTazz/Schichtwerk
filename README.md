@@ -70,3 +70,7 @@ Unter **Dienstplan → Monatssoll** ist die bisherige Rechnung mit Kalendertagen
 ## Bestehenden Plan neu optimieren
 
 Gleich gute Lösungen werden nach möglichst wenigen hinzugefügten und entfernten Einsätzen sortiert. Besetzungsregeln, Sperren, Planungsziel und Wochenwünsche behalten Vorrang; unveränderte Einsätze behalten ihre ID. Läuft das Zeitlimit bei einem nachrangigen Ziel ab, bleibt der beste bereits gefundene zulässige Plan verfügbar.
+
+## Fehler beim Optimieren
+
+Bei nachweisbarer Unterbesetzung zeigt Schichtwerk Zeitraum, Regel, Mindestbesetzung, eine Obergrenze der verfügbaren Kandidaten und die minimale Fehlzahl. Gesperrte Einsätze werden benannt, wenn sie nicht zulässig sind oder bereits eine Obergrenze überschreiten. Bei Konflikten zwischen mehreren Regeln wird keine einzelne Ursache geraten. Der Entwurf und seine Sperren bleiben unverändert.

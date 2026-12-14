@@ -21,6 +21,7 @@ const {
     ruleEdit,
     dateList,
     issues,
+    optimizerIssues,
     roleById,
     clone,
     nullableInput,
@@ -207,6 +208,16 @@ function addAbsence(): void {
                         </button>
                     </div>
                 </div>
+                <section v-if="optimizerIssues.length" class="settings-card" aria-live="polite">
+                    <h2>Warum kein Plan gefunden wurde</h2>
+                    <p class="muted">Der Entwurf und alle Sperren bleiben unverändert.</p>
+                    <ul class="issue-list">
+                        <li v-for="(issue, index) in optimizerIssues" :key="index" class="error">
+                            <strong v-if="issue.employeeId">{{ state.employees.find((person) =>
+                                person.id === issue.employeeId)?.name }}: </strong>{{ issue.message }}
+                        </li>
+                    </ul>
+                </section>
                 <AssignmentGrid
                     :month="state.month"
                     :target-settings="state.settings"

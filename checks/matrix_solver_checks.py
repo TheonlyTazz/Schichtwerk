@@ -128,6 +128,63 @@ class MatrixChecks(unittest.TestCase):
         self.assertEqual(result["assignments"], value["assignments"])
         self.assertEqual(validate_result(value, result["assignments"]), [])
 
+    def test_shortage_report_counts_eligible_people_not_shift_options(self):
+        value = fixture()
+        value["employees"] = [employee("available"), employee("away", unavailableDates=["2027-02-01"])]
+        value["shifts"].append(shift("later", "11:00", "12:00"))
+        value["rules"] = [rule(min=2, max=None)]
+        original = copy.deepcopy(value)
+        with patch("matrix_solver.milp", side_effect=AssertionError("proof needs no MILP")):
+            result = solve(value)
+        self.assertEqual(value, original)
+        self.assertEqual(result["status"], "infeasible")
+        self.assertEqual(result["assignments"], [])
+        self.assertEqual(result["issues"][0]["date"], "2027-02-01")
+        self.assertEqual(result["issues"][0]["ruleId"], "need")
+        self.assertIn("höchstens 1", result["issues"][0]["message"])
+        self.assertIn("Fehlzahl: mindestens 1", result["issues"][0]["message"])
+        value["rules"][0]["metric"] = "assignments"
+        self.assertEqual(solve(value)["status"], "optimal")
+
+    def test_report_for_weekly_rule_and_missing_companion(self):
+        value = fixture()
+        value["employees"] = [employee()]
+        value["shifts"].append(shift("admin", "11:00", "12:00"))
+        value["roles"].append({"id": "admin", "name": "Generic admin role", "constraints": constraints()})
+        value["shifts"][1]["roleIds"] = ["admin"]
+        value["shifts"][0]["companionShiftIds"] = ["admin"]
+        value["shifts"][1]["companionShiftIds"] = ["morning"]
+        value["rules"] = [rule(scope="week", dates=["2027-02-01", "2027-02-02"])]
+        result = solve(value)
+        issue = result["issues"][0]
+        self.assertEqual(result["status"], "infeasible")
+        self.assertEqual(issue["ruleId"], "need")
+        self.assertNotIn("date", issue)
+        self.assertIn("2027-W05", issue["message"])
+        self.assertIn("höchstens 0", issue["message"])
+
+    def test_locked_ceiling_and_ineligible_lock_have_concrete_explanations(self):
+        value = fixture()
+        value["employees"] = [employee()]
+        value["assignments"] = [assignment("held")]
+        value["rules"] = [rule(min=None, max=0)]
+        result = solve(value)
+        self.assertIn("Durch Sperren festgelegt: 1 Person", result["issues"][0]["message"])
+        self.assertEqual(result["issues"][0]["date"], "2027-02-01")
+        value["employees"][0]["unavailableDates"] = ["2027-02-01"]
+        result = solve(value)
+        self.assertEqual(result["issues"][0]["employeeId"], "person")
+        self.assertIn("Gesperrter Einsatz morning", result["issues"][0]["message"])
+
+    def test_joint_rule_conflict_does_not_invent_a_shortage(self):
+        value = fixture()
+        value["employees"] = [employee()]
+        value["rules"] = [rule(), rule("prohibited", min=None, max=0)]
+        result = solve(value)
+        self.assertEqual(result["status"], "infeasible")
+        self.assertIn("keinen eindeutigen Engpass", result["issues"][0]["message"])
+        self.assertNotIn("date", result["issues"][0])
+
     def test_empty_matrix_has_no_hidden_baseline(self):
         value = fixture()
         value["shifts"] = []

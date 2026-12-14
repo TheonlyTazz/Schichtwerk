@@ -1,3 +1,4 @@
+import { optimizationDiagnostics } from "../application/resources/js/domain/optimizationDiagnostics";
 import { employeeHourTotals } from "../application/resources/js/domain/hourTotals";
 import { weeklyWorkdayGoals } from "../application/resources/js/domain/goals";
 import { monthlyTargetMinutes } from "../application/resources/js/domain/targets";
@@ -171,3 +172,14 @@ calendarFixture.settings.targetExcludedDates.push("2027-02-01");
 rejects(() => validatePlanner(calendarFixture), "Duplicate exclusions rejected");
 calendarFixture.settings.targetExcludedDates = ["2027-02-29"];
 rejects(() => validatePlanner(calendarFixture), "Impossible excluded date rejected");
+
+const diagnosticFixture = fixture();
+const optimizerMessages = optimizationDiagnostics([
+    {message: "  Eine Person fehlt  ", employeeId: diagnosticFixture.employees[0].id, ruleId: "unknown", date: "2027-02-01"},
+    {message: "Wrong date", date: "2027-03-01"},
+    {message: 42}, null, {message: "  "},
+], diagnosticFixture);
+assert(optimizerMessages.length === 2, "Unusable solver diagnostics ignored");
+assert(optimizerMessages[0].message === "Eine Person fehlt" && optimizerMessages[0].employeeId === diagnosticFixture.employees[0].id && optimizerMessages[0].ruleId === undefined, "Diagnostic metadata validated");
+assert(optimizerMessages[1].date === undefined, "Diagnostics tied to the submitted month");
+assert(optimizationDiagnostics(Array(100).fill({message: "Repeated"}), diagnosticFixture).length === 20, "Solver diagnostics bounded");

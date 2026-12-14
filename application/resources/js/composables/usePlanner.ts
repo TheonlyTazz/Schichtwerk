@@ -1,4 +1,4 @@
-import { computed, onMounted, ref, toRaw } from "vue";
+import { computed, onMounted, ref, shallowRef, toRaw } from "vue";
 import {
     allowedForEmployee,
     companionGroup,
@@ -7,11 +7,13 @@ import {
 } from "../domain/constraints";
 import { createEmptyPlanner, loadPlanner, savePlanner } from "../domain/state";
 import { validatePlanner } from "../domain/validation";
+import { optimizationDiagnostics } from "../domain/optimizationDiagnostics";
 import type {
     CoverageRule,
     Employee,
     Assignment,
     EmployeeConstraints,
+    Issue,
     PlannerState,
     Role,
     Shift,
@@ -42,6 +44,10 @@ export function usePlanner() {
     const managementTemplate = ref(false);
     const dateList = computed(() => daysInMonth(state.value.month));
     const issues = computed(() => checkAssignments(state.value));
+    const diagnostic = shallowRef<{ draft: PlannerState; issues: Issue[] } | null>(null);
+    const optimizerIssues = computed(() =>
+        diagnostic.value?.draft === state.value ? diagnostic.value.issues : [],
+    );
     const roleById = (id: string): Role | undefined =>
         state.value.roles.find((role) => role.id === id);
 
@@ -403,8 +409,11 @@ export function usePlanner() {
     }
     async function optimize(): Promise<void> {
         if (optimizing.value || loadError.value) return;
-        const snapshot = clone(state.value);
+        const draft = state.value;
+        const snapshot = clone(draft);
         const fingerprint = JSON.stringify(snapshot);
+        diagnostic.value = null;
+        notice.value = "";
         optimizing.value = true;
         error.value = "";
         try {
@@ -423,12 +432,18 @@ export function usePlanner() {
                         ? result.error
                         : "Optimierung fehlgeschlagen",
                 );
-            if (result.status === "infeasible")
+            if (state.value !== draft || JSON.stringify(state.value) !== fingerprint)
+                throw new Error(
+                    "Der Entwurf wurde inzwischen geändert. Ergebnis bitte neu berechnen.",
+                );
+            if (result.status === "infeasible") {
+                diagnostic.value = { draft, issues: optimizationDiagnostics(result.issues, snapshot) };
                 throw new Error(
                     typeof result.message === "string"
                         ? result.message
                         : "Die Regeln sind gemeinsam nicht erfüllbar.",
                 );
+            }
             if (
                 !["optimal", "feasible", "empty"].includes(
                     String(result.status),
@@ -436,10 +451,6 @@ export function usePlanner() {
                 !Array.isArray(result.assignments)
             )
                 throw new Error("Ungültige Solverantwort");
-            if (JSON.stringify(state.value) !== fingerprint)
-                throw new Error(
-                    "Der Entwurf wurde inzwischen geändert. Ergebnis bitte neu berechnen.",
-                );
             const proposed: unknown[] = result.assignments;
             const validated = validatePlanner({
                 ...snapshot,
@@ -554,6 +565,7 @@ export function usePlanner() {
         ruleEdit,
         dateList,
         issues,
+        optimizerIssues,
         roleById,
         clone,
         nullableInput,
