@@ -25,6 +25,17 @@ export function buildSchedulePdf(
     if (Number.isNaN(createdAt.getTime()))
         throw new Error("Invalid PDF export date");
     const dates = daysInMonth(state.month);
+    // Star-sized day columns all inherit the longest shift code as their
+    // minimum width in pdfmake, which can push the summaries off the page.
+    // Allocate the A4 landscape width explicitly so long codes wrap instead.
+    const pageHorizontalMargin = 24;
+    const nameWidth = 88;
+    const totalsWidth = 26;
+    const border = 0.3;
+    const padding = 2;
+    const columns = dates.length + 5;
+    const dayWidth = Math.floor((841.89 - 2 * pageHorizontalMargin - nameWidth -
+        4 * totalsWidth - columns * 2 * padding - (columns + 1) * border) / dates.length * 100) / 100;
     const visible = state.assignments.filter((item) =>
         item.date.startsWith(`${state.month}-`),
     );
@@ -147,16 +158,16 @@ export function buildSchedulePdf(
                 headerRows: 1,
                 keepWithHeaderRows: 1,
                 dontBreakRows: true,
-                widths: [88, ...dates.map(() => "*"), 26, 26, 26, 26],
+                widths: [nameWidth, ...dates.map(() => dayWidth), totalsWidth, totalsWidth, totalsWidth, totalsWidth],
                 body,
             },
             layout: {
-                hLineWidth: () => 0.3,
-                vLineWidth: () => 0.3,
+                hLineWidth: () => border,
+                vLineWidth: () => border,
                 hLineColor: () => "#ccd4cc",
                 vLineColor: () => "#ccd4cc",
-                paddingLeft: () => 2,
-                paddingRight: () => 2,
+                paddingLeft: () => padding,
+                paddingRight: () => padding,
                 paddingTop: () => 5,
                 paddingBottom: () => 5,
             },
@@ -249,7 +260,7 @@ export function buildSchedulePdf(
     return {
         pageSize: "A4",
         pageOrientation: "landscape",
-        pageMargins: [24, 24, 24, 30],
+        pageMargins: [pageHorizontalMargin, 24, pageHorizontalMargin, 30],
         info: {
             title: `Dienstplan ${state.month}`,
             author: "Schichtwerk",

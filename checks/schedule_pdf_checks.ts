@@ -30,3 +30,8 @@ state.employees = [];
 state.shifts = [];
 export const emptyDocument = buildSchedulePdf(state, new Date("2026-12-14T12:00:00Z"));
 console.log("Synthetic PDF checks passed: all rows/codes, locks, absences, targets, Unicode and unchanged state.");
+const tableContent = (sampleDocument.content as Array<{table?: {widths: unknown[]}}>).find(entry => entry.table)!;
+const widths = tableContent.table!.widths;
+if (widths.length !== 36 || widths.some(width => typeof width !== "number") ||
+    (widths as number[]).reduce((sum, width) => sum + width + 4.3, 0) + 0.3 > 841.89 - 48)
+    throw new Error("The 31-day roster and all totals must fit the printable width");
