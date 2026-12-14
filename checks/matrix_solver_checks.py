@@ -120,6 +120,111 @@ class MatrixChecks(unittest.TestCase):
         value["shifts"][-1]["end"] = "08:00"
         self.assertEqual(solve(value)["status"], "optimal")
 
+    def test_week_caps_include_next_year_same_iso_week_without_counting_same_day_twice(self):
+        value = fixture()
+        value["month"] = "2026-12"
+        value["employees"] = [employee(constraints=constraints(maxDaysPerWeek=2, maxMinutesPerWeek=150))]
+        value["shifts"].append(shift("admin", "10:00", "10:30"))
+        value["rules"] = [rule(dates=["2026-12-31"], shiftIds=["morning"])]
+        value["assignments"] = [assignment("next", "morning", "2027-01-01", locked=False),
+                                assignment("next-admin", "admin", "2027-01-01", locked=False)]
+        baseline = copy.deepcopy(value)
+        result = solve(value)
+        self.assertEqual(value, baseline)
+        self.assertEqual(result["status"], "infeasible")
+        self.assertTrue(any("2026-W53" in issue["message"] and "270 / 150" in issue["message"]
+                            for issue in result["issues"]))
+        value["employees"][0]["constraints"]["maxMinutesPerWeek"] = 270
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(result["workingMinutes"], 120)
+        self.assertEqual([x["date"] for x in result["assignments"]], ["2026-12-31"])
+        self.assertEqual(validate_result(value, result["assignments"]), [])
+        value["employees"][0]["constraints"]["maxDaysPerWeek"] = 1
+        self.assertTrue(any("2 / 1" in x["message"] for x in validate_result(value, result["assignments"])))
+        value["employees"].append(employee("replacement"))
+        self.assertEqual([x["employeeId"] for x in solve(value)["assignments"]], ["replacement"])
+
+    def test_previous_month_week_totals_reduce_available_capacity_for_multiple_days(self):
+        value = fixture()
+        value["month"] = "2027-01"
+        value["employees"] = [employee(constraints=constraints(maxDaysPerWeek=2, maxMinutesPerWeek=240))]
+        value["assignments"] = [assignment("prior", date="2026-12-31", locked=False)]
+        value["rules"] = [rule(dates=["2027-01-01", "2027-01-02"])]
+        # Each candidate fits on its own; together the new work exceeds both caps.
+        self.assertEqual(solve(value)["status"], "infeasible")
+        value["employees"].append(employee("replacement"))
+        result = solve(value)
+        self.assertEqual(result["workingMinutes"], 240)
+        self.assertEqual(validate_result(value, result["assignments"]), [])
+        value["rules"] = [rule(dates=["2027-01-04"])]
+        value["employees"] = value["employees"][:1]
+        self.assertEqual(solve(value)["status"], "optimal")  # New ISO week.
+
+    def test_protected_shifts_report_combined_week_conflict_and_no_external_only_error(self):
+        value = fixture()
+        value["month"] = "2027-01"
+        value["employees"] = [employee(constraints=constraints(maxDaysPerWeek=2))]
+        value["assignments"] = [assignment("prior", date="2026-12-31", locked=False),
+                                assignment("first", date="2027-01-01", locked=False),
+                                assignment("second", date="2027-01-02", locked=False)]
+        result = solve({"plan": value, "fromDate": "2027-01-03"})
+        self.assertEqual(result["status"], "infeasible")
+        self.assertTrue(any("3 / 2, davon 1" in issue["message"] for issue in result["issues"]))
+        value["employees"][0]["constraints"]["maxDaysPerWeek"] = 0
+        value["assignments"] = value["assignments"][:1]
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(result["assignments"], [])
+        self.assertEqual(validate_result(value, []), [])
+
+    def test_consecutive_limit_checks_right_and_left_continuations(self):
+        value = fixture()
+        value["month"] = "2027-01"
+        value["employees"] = [employee(constraints=constraints(maxConsecutiveDays=3))]
+        value["assignments"] = [assignment("prior1", date="2026-12-30", locked=False),
+                                assignment("prior2", date="2026-12-31", locked=False),
+                                assignment("next1", date="2027-02-01", locked=False),
+                                assignment("next2", date="2027-02-02", locked=False)]
+        for actual in (["2027-01-01", "2027-01-02"], ["2027-01-30", "2027-01-31"]):
+            value["rules"] = [rule(dates=actual)]
+            self.assertEqual(solve(value)["status"], "infeasible")
+            self.assertTrue(any("4 / 3, davon 2" in issue["message"] for issue in
+                validate_result(value, [assignment(day, date=day, locked=False) for day in actual])))
+        value["rules"] = [rule(dates=["2027-01-02", "2027-01-30"])]
+        self.assertEqual(solve(value)["status"], "optimal")  # Empty start dates break a run.
+
+    def test_consecutive_limit_can_span_both_edges_of_a_short_month(self):
+        value = fixture()
+        value["settings"]["maxConsecutiveDays"] = 29
+        value["employees"] = [employee()]
+        value["assignments"] = [assignment("prior", date="2027-01-31", locked=False),
+                                assignment("next", date="2027-03-01", locked=False)]
+        days = [f"2027-02-{day:02}" for day in range(1, 29)]
+        value["rules"] = [rule(dates=days)]
+        self.assertEqual(solve(value)["status"], "infeasible")
+        value["rules"][0]["dates"] = days[:14] + days[15:]
+        self.assertEqual(solve(value)["status"], "optimal")
+
+    def test_boundary_windows_agree_with_calendar_day_reference(self):
+        # Exhaust month-edge lengths on both sides; a single visible gap can split the run.
+        for before in range(3):
+            for after in range(3):
+                for cap in (2, 28, 29, 30):
+                    for gap in (None, "2027-02-14"):
+                        with self.subTest(before=before, after=after, cap=cap, gap=gap):
+                            value = fixture()
+                            value["settings"]["maxConsecutiveDays"] = cap
+                            value["employees"] = [employee()]
+                            days = [f"2027-02-{day:02}" for day in range(1, 29)
+                                    if f"2027-02-{day:02}" != gap]
+                            neighboring = [f"2027-01-{31-i}" for i in range(before)]
+                            neighboring += [f"2027-03-{1+i:02}" for i in range(after)]
+                            value["rules"] = [rule(dates=days)]
+                            value["assignments"] = [assignment(day, date=day, locked=False) for day in neighboring]
+                            longest = before + 28 + after if gap is None else max(before + 13, 14 + after)
+                            self.assertEqual(solve(value)["status"], "optimal" if longest <= cap else "infeasible")
+
     def test_replan_from_date_preserves_original_id_and_unlocked_flag(self):
         value = fixture()
         value["employees"] = [employee()]

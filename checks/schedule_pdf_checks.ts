@@ -42,5 +42,6 @@ if (headings.slice(0,7).map(value => value?.split("\n")[0]).join("|") !==
     throw new Error("Soll, Plan, and Dienstfrei must directly follow the employee, before any calendar day");
 if (!content.includes("Offene Urlaubsgutschriften") || !content.includes("Prüfperson ÄÖÜ: 23.12.2026") ||
     content.includes("23.12.2026, 21.12.2026") || content.includes("Employee weekly/consecutive constraints") ||
-    !content.includes("keine erfasste Ist-Arbeitszeit"))
+    !content.includes("keine erfasste Ist-Arbeitszeit") || !content.includes("vorhandene Dienste aus Nachbarmonaten")
+    || content.includes("nur innerhalb des sichtbaren Monats geprüft"))
     throw new Error("Print the exact open dates and a single localized review note");

@@ -173,6 +173,66 @@ function shiftTimes(date: string, shift: Shift) {
     return { start: day + start * 60000, end: day + (end <= start ? end + 1440 : end) * 60000 };
 }
 
+function workLimitIssues(
+    employeeId: string,
+    visible: ReadonlyMap<string, number>,
+    outside: ReadonlyMap<string, number>,
+    limits: EmployeeConstraints,
+): Issue[] {
+    const issues: Issue[] = [];
+    const excess = (date: string, label: string, scope: string, total: number, cap: number, carried: number) => {
+        if (total <= cap) return;
+        const earlierOrLater = carried ? `, davon ${carried} aus anderen Monaten` : "";
+        issues.push({
+            severity: "error", employeeId, date,
+            message: `${scope}: ${label} überschritten (${total} / ${cap}${earlierOrLater}).`,
+        });
+    };
+    type Week = { first: string; days: number; minutes: number; carriedDays: number; carriedMinutes: number };
+    const weeks = new Map<string, Week>();
+    for (const [date, minutes] of [...visible].sort(([a], [b]) => a.localeCompare(b))) {
+        const key = isoWeek(date);
+        const week = weeks.get(key) ?? { first: date, days: 0, minutes: 0, carriedDays: 0, carriedMinutes: 0 };
+        week.days++;
+        week.minutes += minutes;
+        weeks.set(key, week);
+    }
+    for (const [date, minutes] of outside) {
+        const week = weeks.get(isoWeek(date));
+        if (week) {
+            week.carriedDays++;
+            week.carriedMinutes += minutes;
+        }
+    }
+    for (const [key, week] of weeks) {
+        if (limits.maxDaysPerWeek !== null)
+            excess(week.first, "Arbeitstage pro Woche", `ISO-Woche ${key}`,
+                week.days + week.carriedDays, limits.maxDaysPerWeek, week.carriedDays);
+        if (limits.maxMinutesPerWeek !== null)
+            excess(week.first, "Arbeitsminuten pro Woche", `ISO-Woche ${key}`,
+                week.minutes + week.carriedMinutes, limits.maxMinutesPerWeek, week.carriedMinutes);
+    }
+    const cap = limits.maxConsecutiveDays;
+    if (cap !== null) {
+        let start = "", end = "", previous = Number.NEGATIVE_INFINITY, count = 0, carried = 0, lastVisible = "";
+        const checkRun = () => {
+            if (lastVisible) excess(lastVisible, "Arbeitstage in Folge", `${start} bis ${end}`, count, cap, carried);
+        };
+        for (const date of [...outside.keys(), ...visible.keys()].sort()) {
+            const stamp = dateValue(date);
+            if (stamp - previous !== 86_400_000) {
+                checkRun();
+                start = date; count = 0; carried = 0; lastVisible = "";
+            }
+            previous = stamp; end = date; count++;
+            if (visible.has(date)) lastVisible = date;
+            else carried++;
+        }
+        checkRun();
+    }
+    return issues;
+}
+
 export function checkAssignments(
     state: PlannerState,
     assignments: Assignment[] = state.assignments,
@@ -184,11 +244,16 @@ export function checkAssignments(
     const visible = assignments.filter((a) => monthDays.has(a.date));
     const priorEnd = new Map<string, { time: number; date: string }>();
     const laterStart = new Map<string, { time: number; date: string }>();
+    const outsideWork = new Map<string, Map<string, number>>();
     for (const assignment of assignments) {
         if (monthDays.has(assignment.date)) continue;
         const shift = shiftById.get(assignment.shiftId);
         if (!shift || !employeeById.has(assignment.employeeId)) continue;
-        try { shiftMinutes(shift); } catch { continue; }
+        let net: number;
+        try { net = shiftMinutes(shift); } catch { continue; }
+        const work = outsideWork.get(assignment.employeeId) ?? new Map<string, number>();
+        work.set(assignment.date, (work.get(assignment.date) ?? 0) + net);
+        outsideWork.set(assignment.employeeId, work);
         const { start, end } = shiftTimes(assignment.date, shift);
         if (assignment.date.slice(0, 7) < state.month) {
             const previous = priorEnd.get(assignment.employeeId);
@@ -364,68 +429,9 @@ export function checkAssignments(
                 message: `${interval.date}: Ruhezeit zum bestehenden Dienst am ${conflict.date} unterschritten.`,
             });
         }
-        const visibleDates = [...byDate.keys()];
-        const dateSet = new Set(visibleDates);
-        if (c.maxConsecutiveDays !== null) {
-            let run = 0;
-            for (const d of daysInMonth(state.month)) {
-                if (dateSet.has(d)) run++;
-                else run = 0;
-                if (run > c.maxConsecutiveDays)
-                    issues.push({
-                        severity: "error",
-                        message: "Maximum consecutive days exceeded",
-                        employeeId,
-                        date: d,
-                    });
-            }
-        }
-        const weeks = new Map<string, string[]>();
-        visibleDates.forEach((d) => {
-            const w = isoWeek(d),
-                x = weeks.get(w) ?? [];
-            x.push(d);
-            weeks.set(w, x);
-        });
-        for (const [w, ds] of weeks) {
-            const mins = ds.reduce(
-                (sum, d) =>
-                    sum +
-                    (byDate.get(d) ?? []).reduce((x, y) => x + y.minutes, 0),
-                0,
-            );
-            if (c.maxDaysPerWeek !== null && ds.length > c.maxDaysPerWeek)
-                issues.push({
-                    severity: "error",
-                    message: `Maximum days per week exceeded (${w})`,
-                    employeeId,
-                });
-            if (c.maxMinutesPerWeek !== null && mins > c.maxMinutesPerWeek)
-                issues.push({
-                    severity: "error",
-                    message: `Maximum minutes per week exceeded (${w})`,
-                    employeeId,
-                });
-        }
-        const partialWeek = [
-            ...new Set(daysInMonth(state.month).map(isoWeek)),
-        ].some(
-            (week) =>
-                daysInMonth(state.month).filter((day) => isoWeek(day) === week)
-                    .length < 7,
-        );
-        if (
-            c.maxConsecutiveDays !== null ||
-            ((c.maxDaysPerWeek !== null || c.maxMinutesPerWeek !== null) &&
-                partialWeek)
-        )
-            issues.push({
-                severity: "warning",
-                reason: "visibleMonthLimits",
-                message:
-                    "Employee weekly/consecutive constraints are evaluated only within the visible month; cross-month labor accounting is incomplete",
-                employeeId,
-            });
+        const work = new Map([...byDate].map(([day, shifts]) =>
+            [day, shifts.reduce((sum, shift) => sum + shift.minutes, 0)]));
+        issues.push(...workLimitIssues(employeeId, work, outsideWork.get(employeeId) ?? new Map(), c));
     }
     const staffing = new Map<string, {date: string; group: string; needs: StaffingNeed[]}>();
     for (const rule of state.rules.filter((r) => r.enabled)) {
@@ -473,7 +479,7 @@ export function checkAssignments(
             )
                 issues.push({
                     severity: "warning",
-                    message: `Weekly coverage ${rule.name} is evaluated only within visible month (${period.label}); cross-month labor accounting is incomplete`,
+                    message: `Besetzungsregel ${rule.name} zählt in ${period.label} nur die Tage dieses Monats.`,
                     ruleId: rule.id,
                 });
         }

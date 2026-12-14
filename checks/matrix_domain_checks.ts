@@ -138,6 +138,41 @@ assert(checkAssignments(boundary).some(issue => issue.severity === "error"), "Cr
 boundary.assignments = [assignment("night", "2027-01-30"), assignment("morning", "2027-01-31")];
 assert(!checkAssignments(boundary).some(issue => issue.severity === "error"), "Conflicts entirely outside the selected month do not block it");
 
+const crossWeek = fixture();
+crossWeek.month = "2026-12";
+crossWeek.assignments = [
+    assignment("morning", "2026-12-31"),
+    assignment("morning", "2027-01-01"),
+    assignment("afternoon", "2027-01-01"),
+];
+crossWeek.employees[0].constraints.maxDaysPerWeek = 2;
+crossWeek.employees[0].constraints.maxMinutesPerWeek = 360;
+assert(!checkAssignments(validatePlanner(crossWeek)).some(issue => issue.severity === "error"),
+    "Two shifts on a neighboring date count for minutes, but only one worked day");
+crossWeek.employees[0].constraints.maxMinutesPerWeek = 359;
+crossWeek.employees[0].constraints.maxDaysPerWeek = 1;
+const capped = checkAssignments(crossWeek);
+assert(capped.some(issue => issue.date === "2026-12-31" && issue.message.includes("2026-W53")
+        && issue.message.includes("360 / 359, davon 240"))
+    && capped.some(issue => issue.date === "2026-12-31" && issue.message.includes("2 / 1, davon 1")),
+    "The ISO week carries each day and net minutes across the year boundary");
+assert(employeeHourTotals(crossWeek.employees[0], crossWeek.month, crossWeek.shifts, crossWeek.assignments).planned === 120,
+    "Cross-month caps do not add hours to the selected month");
+crossWeek.assignments.shift();
+assert(!checkAssignments(crossWeek).some(issue => issue.severity === "error"),
+    "A next-month-only violation does not block the current planner");
+
+const crossRun = fixture();
+crossRun.settings.maxConsecutiveDays = 3;
+crossRun.assignments = ["2027-02-27", "2027-02-28", "2027-03-01", "2027-03-02"]
+    .map(date => assignment("morning", date));
+assert(checkAssignments(crossRun).some(issue => issue.date === "2027-02-28"
+    && issue.message.includes("2027-02-27 bis 2027-03-02") && issue.message.includes("4 / 3, davon 2")),
+    "A continuation next month is reported on the visible end of the run");
+crossRun.assignments.splice(2, 1);
+assert(!checkAssignments(crossRun).some(issue => issue.severity === "error"),
+    "A gap in recorded work days breaks the run");
+
 const globalState = fixture();
 globalState.employees[0].constraints.maxConsecutiveDays = 20;
 globalState.assignments = Array.from({length: 12}, (_, i) => assignment('morning', `2027-02-${String(i+1).padStart(2,'0')}`));

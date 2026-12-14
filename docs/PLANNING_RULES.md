@@ -22,7 +22,7 @@ Eine Regel enthält einen Zeitraum, eine Zählweise, einen Mindest- und/oder Hö
 - **Schichteinsätze zählen:** Jeder passende Einsatz zählt. Damit sind etwa zwei Verwaltungseinsätze pro Woche formulierbar.
 - Rollenfilter: Personen mit mindestens einer ausgewählten Rolle. Schichtfilter: einer der ausgewählten Schichttypen. Leere Filter bedeuten alle. Zwischen Rollen- und Schichtfilter gilt UND.
 - Mehrere Regeln gelten gleichzeitig. Ein Einsatz darf mehrere passende Regeln erfüllen; innerhalb einer Personenzählung wird er nie mehrfach gezählt.
-- Wochentage und optionale konkrete Daten begrenzen die passenden Tage. Wochen sind ISO-Wochen von Montag bis Sonntag. Am Monatsrand zählen nur die sichtbaren Monatstage; solche Wochen sind unvollständig und werden entsprechend gekennzeichnet. Es gibt keine Zertifizierung vollständiger monatsübergreifender Grenzen.
+- Wochentage und optionale konkrete Daten begrenzen die passenden Tage. Wochen sind ISO-Wochen von Montag bis Sonntag. Für Besetzungsregeln zählen am Monatsrand nur die sichtbaren Monatstage; solche Wochen werden entsprechend gekennzeichnet. Bei persönlichen Wochenlimits und Folgetagen zählen dagegen vorhandene Dienste aus anderen Monaten mit.
 
 Beispiele: täglich genau 3 Personen; täglich mindestens 1 Person einer Betriebsleitungsrolle; wöchentlich mindestens 2 Einsätze der Schicht Verwaltung für eine ausgewählte Rolle; monatlich höchstens 10 bestimmte Schichteinsätze.
 

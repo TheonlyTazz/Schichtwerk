@@ -52,9 +52,6 @@ export function buildSchedulePdf(
     }).format(createdAt);
     const issues = checkAssignments(state);
     const errors = issues.filter((issue) => issue.severity === "error");
-    // The global note covers this limitation for every person. Do not print
-    // a duplicate line per person or use a separate page for that note.
-    const detailedIssues = issues.filter((issue) => issue.reason !== "visibleMonthLimits");
     const pending = openVacationCredits(state.employees, state.month);
     const header = (text: string): TableCell => ({
         text,
@@ -193,7 +190,7 @@ export function buildSchedulePdf(
     content.push({
         text: (state.settings.targetCalendar === "weekdays"
             ? "Monatssoll = Wochenstunden × anrechenbare Mo.–Fr.-Tage ÷ 5."
-            : "Monatssoll = Wochenstunden × Kalendertage ÷ 7.") + " Planstunden sind keine erfasste Ist-Arbeitszeit. Arbeitszeitregeln werden nur innerhalb des sichtbaren Monats geprüft.",
+            : "Monatssoll = Wochenstunden × Kalendertage ÷ 7.") + " Planstunden sind keine erfasste Ist-Arbeitszeit. Ruhezeit, Wochenlimits und Folgetage berücksichtigen vorhandene Dienste aus Nachbarmonaten.",
         fontSize: 7,
         margin: [0, 0, 0, 12],
     });
@@ -246,7 +243,7 @@ export function buildSchedulePdf(
             fontSize: 8,
         });
     }
-    if (detailedIssues.length) {
+    if (issues.length) {
         content.push({
             text: "Konflikte und Prüfhinweise",
             ...(errors.length ? {pageBreak: "before" as const} : {}),
@@ -255,7 +252,7 @@ export function buildSchedulePdf(
             margin: [0, 0, 0, 10],
         });
         content.push({
-            ul: detailedIssues.map((issue) => {
+            ul: issues.map((issue) => {
                 const person = issue.employeeId
                     ? state.employees.find(
                           (employee) => employee.id === issue.employeeId,

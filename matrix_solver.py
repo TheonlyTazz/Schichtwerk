@@ -391,6 +391,87 @@ def _edge_issue(eid: str, day: str, other_day: str) -> Dict[str, object]:
                   employeeId=eid, date=day)
 
 
+def _outside_work(existing: Sequence[JsonMap], shifts: Mapping[str, JsonMap], month: str) -> Dict[str, Dict[str, int]]:
+    """Net minutes by shift start date, with one key per distinct worked date."""
+    totals: Dict[str, Dict[str, int]] = {}
+    for item in existing:
+        day = cast(str, item["date"])
+        if day[:7] == month: continue
+        per_day = totals.setdefault(cast(str, item["employeeId"]), {})
+        minutes, _, _ = _candidate_minutes(shifts[cast(str, item["shiftId"])])
+        per_day[day] = per_day.get(day, 0) + minutes
+    return totals
+
+
+def _week_key(day: str) -> Tuple[int, int]:
+    iso = _date(day).isocalendar()
+    return iso.year, iso.week
+
+
+def _work_weeks(per_day: Mapping[str, int]) -> Dict[Tuple[int, int], Tuple[int, int]]:
+    weeks: Dict[Tuple[int, int], Tuple[int, int]] = {}
+    for day, minutes in per_day.items():
+        key = _week_key(day)
+        count, total = weeks.get(key, (0, 0))
+        weeks[key] = (count + 1, total + minutes)
+    return weeks
+
+
+def _boundary_runs(days: List[str], outside: Mapping[str, int]) -> Tuple[int, int]:
+    recorded = {_date(day).toordinal() for day in outside}
+    first, last = _date(days[0]).toordinal(), _date(days[-1]).toordinal()
+    left = right = 0
+    while first - left - 1 in recorded: left += 1
+    while last + right + 1 in recorded: right += 1
+    return left, right
+
+
+def _cap_issue(eid: str, day: str, limit: str, scope: str, total: int, maximum: int, outside: int) -> Dict[str, object]:
+    from_other_months = f", davon {outside} aus anderen Monaten" if outside else ""
+    return _issue(f"{scope}: {limit} überschritten ({total} / {maximum}{from_other_months}).",
+                  employeeId=eid, date=day)
+
+
+def _work_limit_issues(eid: str, working: Mapping[str, int], outside: Mapping[str, int],
+                       limits: Mapping[str, Optional[int]]) -> List[Dict[str, object]]:
+    """Check actual selections independently of candidate pruning and MILP windows."""
+    issues: List[Dict[str, object]] = []
+    if not working: return issues
+    weeks = _work_weeks({**outside, **working})
+    carried = _work_weeks(outside)
+    days_per_week: Dict[Tuple[int, int], str] = {}
+    for day in sorted(working):
+        days_per_week.setdefault(_week_key(day), day)
+    for (year, week), day in days_per_week.items():
+        for index, field, label in ((0, "maxDaysPerWeek", "Arbeitstage pro Woche"),
+                                    (1, "maxMinutesPerWeek", "Arbeitsminuten pro Woche")):
+            cap = limits[field]
+            if cap is not None and weeks[year, week][index] > cap:
+                issues.append(_cap_issue(eid, day, label, f"ISO-Woche {year}-W{week:02}",
+                                         weeks[year, week][index], cap, carried.get((year, week), (0, 0))[index]))
+    cap = limits["maxConsecutiveDays"]
+    if cap is not None:
+        run: List[str] = []
+        visible: List[str] = []
+
+        def check_run() -> None:
+            if len(run) > cap and visible:
+                issues.append(_cap_issue(eid, visible[-1], "Arbeitstage in Folge", f"{run[0]} bis {run[-1]}",
+                                         len(run), cap, len(run) - len(visible)))
+
+        previous = -1
+        for day in sorted(outside.keys() | working.keys()):
+            ordinal = _date(day).toordinal()
+            if ordinal != previous + 1:
+                check_run()
+                run, visible = [], []
+            run.append(day)
+            if day in working: visible.append(day)
+            previous = ordinal
+        check_run()
+    return issues
+
+
 def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from_date: Optional[str] = None) -> Dict[str, object]:
     started = time.monotonic()
     month, days, roles, employees, shifts, rules, existing, settings = _prepare(cast(JsonMap, state))
@@ -405,7 +486,10 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
     shift_map = {cast(str, s["id"]): s for s in shifts}; emp_map = {cast(str, e["id"]): e for e in employees}
     prior, later = _edge_shifts(existing, shift_map, month)
     rest = cast(int, settings["minRestMinutes"])
-    edge_blocks: Dict[Tuple[str, str, str], str] = {}
+    outside_work = _outside_work(existing, shift_map, month)
+    carried_weeks = {eid: _work_weeks(work) for eid, work in outside_work.items()}
+    edge_runs = {eid: _boundary_runs(days, work) for eid, work in outside_work.items()}
+    blocked: Dict[Tuple[str, str, str], Dict[str, object]] = {}
     effective_limits: Dict[str, Dict[str, Optional[int]]] = {}
     for e in employees:
         eid = cast(str, e["id"]); ec = _constraints(_map(e["constraints"], "constraints")); limits: Dict[str, Optional[int]] = {}
@@ -423,10 +507,16 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         ec = _constraints(_map(e["constraints"], "constraints")); eroles = role_ids_by_emp[eid]
         allowed_days = set(cast(Set[int], ec["allowedWeekdays"]))
         for rid in eroles: allowed_days &= cast(Set[int], role_map[rid]["allowedWeekdays"])
+        limits = effective_limits[eid]
+        before, after = edge_runs.get(eid, (0, 0))
         for d in days:
             day = _date(d)
             ordinal = day.toordinal()
             if d in cast(List[str], e["unavailableDates"]) or ordinal in typed_by_emp[eid] or _rotation_off(ordinal, anchors[eid]) or day.isoweekday() not in allowed_days: continue
+            iso = day.isocalendar()
+            year, week = iso.year, iso.week
+            carried_days, carried_minutes = carried_weeks.get(eid, {}).get((year, week), (0, 0))
+            edge_count = before if d == days[0] else after if d == days[-1] else 0
             for s in shifts:
                 if from_date is not None and d < from_date and (eid, d, s["id"]) not in fixed_keys:
                     continue
@@ -436,7 +526,22 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
                 if _overlapping_absence(typed_by_emp[eid], ordinal, en, anchors[eid]): continue
                 conflict = _edge_rest(ordinal*1440+st, ordinal*1440+en, prior.get(eid), later.get(eid), rest)
                 if conflict is not None:
-                    edge_blocks[eid, d, cast(str, s["id"])] = conflict
+                    blocked[eid, d, cast(str, s["id"])] = _edge_issue(eid, d, conflict)
+                    continue
+                block = None
+                for field, label, outside, increment in (
+                    ("maxDaysPerWeek", "Arbeitstage pro Woche", carried_days, 1),
+                    ("maxMinutesPerWeek", "Arbeitsminuten pro Woche", carried_minutes, mins),
+                ):
+                    cap = limits[field]
+                    if outside and cap is not None and outside + increment > cap:
+                        block = _cap_issue(eid, d, label, f"ISO-Woche {year}-W{week:02}", outside + increment, cap, outside)
+                        break
+                cap = cast(int, limits["maxConsecutiveDays"])
+                if block is None and edge_count >= cap:
+                    block = _cap_issue(eid, d, "Arbeitstage in Folge", d, edge_count + 1, cap, edge_count)
+                if block is not None:
+                    blocked[eid, d, cast(str, s["id"])] = block
                     continue
                 candidates.append(Candidate(eid, cast(str, s["id"]), d, mins, st, en))
     if len(candidates) > 500000: raise MatrixInputError("matrix exceeds solver capacity")
@@ -455,9 +560,9 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         eid, date, sid = (cast(str, assignment[k]) for k in ("employeeId", "date", "shiftId"))
         idx = candidate_index.get((eid, date, sid))
         if idx is None:
-            boundary = edge_blocks.get((eid, date, sid))
+            boundary = blocked.get((eid, date, sid))
             if boundary is not None:
-                lock_issues.append(_edge_issue(eid, date, boundary))
+                lock_issues.append(boundary)
                 continue
             code = shift_map[sid]["code"]
             _, _, end = _candidate_minutes(shift_map[sid])
@@ -468,6 +573,13 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
                                       employeeId=eid, date=date))
         else:
             fixed_indices.add(idx)
+    fixed_work: Dict[str, Dict[str, int]] = {}
+    for idx in sorted(fixed_indices):
+        item = candidates[idx]
+        totals = fixed_work.setdefault(item.employee, {})
+        totals[item.date] = totals.get(item.date, 0) + item.minutes
+    for eid, work in fixed_work.items():
+        lock_issues.extend(_work_limit_issues(eid, work, outside_work.get(eid, {}), effective_limits[eid]))
     if lock_issues:
         return _infeasible("Mindestens ein feststehender Einsatz ist nicht zulässig." + range_hint, lock_issues)
     by_date: Dict[str, List[int]] = {}
@@ -489,10 +601,10 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         wanted_dates = set(period_dates)
         wanted_roles = set(cast(List[str], rule["roleIds"]))
         wanted_shifts = set(cast(List[str], rule["shiftIds"]))
-        for (eid, day, sid), other_day in edge_blocks.items():
+        for (eid, day, sid), issue in blocked.items():
             if day not in wanted_dates or (wanted_shifts and sid not in wanted_shifts): continue
             if wanted_roles and not wanted_roles & role_ids_by_emp[eid]: continue
-            edge_hints.setdefault((eid, day), _edge_issue(eid, day, other_day))
+            edge_hints.setdefault((eid, day), issue)
             if len(edge_hints) >= 3: break
 
     for ri, (r, label, pdates) in enumerate(rule_periods):
@@ -617,12 +729,13 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         for i in inds: row({i: 1, day: -1}, hi=0)
         row({i: candidates[i].minutes for i in inds}, hi=cast(int, settings["maxMinutesPerDay"]))
     for key, inds in by_emp_week.items():
-        eid = key[0]; lim = effective_limits[eid]["maxMinutesPerWeek"]
-        if lim is not None: row({i: candidates[i].minutes for i in inds}, hi=lim)
-        days_used = sorted({_date(candidates[i].date) for i in inds})
+        eid, year, week = key
+        carried_days, carried_minutes = carried_weeks.get(eid, {}).get((year, week), (0, 0))
+        lim = effective_limits[eid]["maxMinutesPerWeek"]
+        if lim is not None: row({i: candidates[i].minutes for i in inds}, hi=max(0, lim - carried_minutes))
         dl = effective_limits[eid]["maxDaysPerWeek"]
         if dl is not None:
-            row({day_vars[(eid, d)]: 1 for d in {candidates[i].date for i in inds}}, hi=dl)
+            row({day_vars[(eid, d)]: 1 for d in {candidates[i].date for i in inds}}, hi=max(0, dl - carried_days))
     # pairwise overlap/rest across the visible dates (including overnight end)
     for emp_candidates in by_emp.values():
         for pos, i in enumerate(emp_candidates):
@@ -634,12 +747,23 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
             if a.date == b.date:
                 if not (ea <= sb or eb <= sa): row({i: 1, j: 1}, hi=1)
             elif not (ea + rest <= sb or eb + rest <= sa): row({i: 1, j: 1}, hi=1)
-    # consecutive-day caps (enumerated windows)
-    for eid, inds in by_emp.items():
-        cap = effective_limits[eid]["maxConsecutiveDays"]
-        if cap is not None and cap >= 0:
-            for first in range(len(days) - cap):
-                window = set(days[first:first + cap + 1]); row({day_vars[(eid, d)]: 1 for d in window if (eid, d) in day_vars}, hi=cap)
+    # Fully worked runs cannot exceed cap; recorded days outside the month are constants.
+    for eid in by_emp:
+        cap = cast(int, effective_limits[eid]["maxConsecutiveDays"])
+        before, after = edge_runs.get(eid, (0, 0))
+        windows = {(first, first + cap + 1) for first in range(len(days) - cap)}
+        if before and before < cap:
+            length = cap - before + 1
+            if length <= len(days): windows.add((0, length))
+        if after and after < cap:
+            length = cap - after + 1
+            if length <= len(days): windows.add((len(days) - length, len(days)))
+        if before + len(days) + after > cap:
+            windows.add((0, len(days)))
+        for first, last in sorted(windows):
+            keys = [(eid, d) for d in days[first:last]]
+            if all(key in day_vars for key in keys):
+                row({day_vars[key]: 1 for key in keys}, hi=len(keys) - 1)
     # coverage rules
     for ri, (r, label, pdates) in enumerate(rule_periods):
         matching = rule_matches[ri]
@@ -778,6 +902,7 @@ def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[s
     typed_by_emp = {eid: _typed_absences(e) for eid, e in employee_map.items()}
     anchors = {eid: _weekend_anchor(e) for eid, e in employee_map.items()}
     prior, later = _edge_shifts(existing, shift_map, month)
+    outside_work = _outside_work(existing, shift_map, month)
     edge_checked: Set[Tuple[str, str, str]] = set()
     for assignment in assignments:
         eid, sid, date = _str(assignment,"employeeId"), _str(assignment,"shiftId"), _str(assignment,"date")
@@ -829,16 +954,9 @@ def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[s
         working_dates=sorted(by_day)
         for previous,current in zip(working_dates,working_dates[1:]):
             if min(item[1] for item in by_day[current])-max(item[2] for item in by_day[previous])<cast(int,settings["minRestMinutes"]): issues.append(_issue("Ruhezeit unterschritten",employeeId=employee_id,date=current))
-        run=0
-        for date in days:
-            run=run+1 if date in by_day else 0
-            if limits["maxConsecutiveDays"] is not None and run>cast(int,limits["maxConsecutiveDays"]): issues.append(_issue("Zu viele Folgetage",employeeId=employee_id,date=date))
-        weeks: Dict[Tuple[int,int],List[str]]={}
-        for date in working_dates:
-            iso=_date(date).isocalendar(); weeks.setdefault((iso.year,iso.week),[]).append(date)
-        for week_dates in weeks.values():
-            if limits["maxDaysPerWeek"] is not None and len(week_dates)>cast(int,limits["maxDaysPerWeek"]): issues.append(_issue("Zu viele Arbeitstage pro Woche",employeeId=employee_id))
-            if limits["maxMinutesPerWeek"] is not None and sum(item[3] for date in week_dates for item in by_day[date])>cast(int,limits["maxMinutesPerWeek"]): issues.append(_issue("Wochenhöchstzeit überschritten",employeeId=employee_id))
+        issues.extend(_work_limit_issues(employee_id,
+            {day: sum(item[3] for item in items) for day, items in by_day.items()},
+            outside_work.get(employee_id, {}), limits))
     distinct: Dict[Tuple[str, str], List[Tuple[int, Set[str]]]] = {}
     for rule in rules:
         if not rule["enabled"]: continue

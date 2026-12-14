@@ -613,7 +613,9 @@ function addAbsence(): void {
                         {{ state.settings.maxConsecutiveDays }} Arbeitstage in
                         Folge sowie die globalen Ruhe- und Tageshöchstzeiten
                         (unter Dienstplan). Persönliche Angaben können diese
-                        Grenzen nur verschärfen.
+                        Grenzen nur verschärfen. Vorhandene Dienste aus
+                        Nachbarmonaten zählen für Wochenlimits und Folgetage
+                        mit. Sie ändern das Monatssoll und die Planstunden nicht.
                     </p>
                     <p class="muted">
                         Zeitangaben in Dezimalstunden: 7,75 = 7 Stunden 45
