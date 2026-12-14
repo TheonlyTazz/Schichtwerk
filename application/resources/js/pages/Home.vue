@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, computed } from "vue";
+import { weeklyWorkdayGoals } from "../domain/goals";
 import { validatePlanner } from "../domain/validation";
 import { monthlyTargetMinutes } from "../domain/targets";
 import { Head } from "@inertiajs/vue3";
@@ -25,6 +26,7 @@ const {
     nullableInput,
     setSetting,
     setConsecutiveDays,
+    setPreferredDays,
     setObjective,
     addAssignment,
     removeAssignment,
@@ -48,6 +50,7 @@ const {
     exportJson,
     importJson,
 } = usePlanner();
+const weeklyGoals = computed(() => weeklyWorkdayGoals(state.value));
 const pdfBusy = ref(false);
 async function downloadPdf(): Promise<void> {
     if (pdfBusy.value) return;
@@ -189,6 +192,7 @@ function addAbsence(): void {
                     </div>
                 </div>
                 <AssignmentGrid
+                    :month="state.month"
                     :employees="state.employees"
                     :shifts="state.shifts"
                     :dates="dateList"
@@ -272,6 +276,70 @@ function addAbsence(): void {
                             </select></label
                         >
                     </div>
+                </div>
+                <div class="settings-card">
+                    <h2>Weiche Planungsziele</h2>
+                    <p class="muted">
+                        Wünsche statt verbindlicher Grenzen. Pflichtregeln,
+                        Sperren und Rollenfreigaben bleiben vorrangig. Das
+                        Wochenziel wird unter gleich guten Lösungen des
+                        gewählten Planungsziels verbessert; es erzeugt keine
+                        zusätzlichen Stunden bei „Arbeitszeit minimieren“.
+                    </p>
+                    <label class="field-label"
+                        >Wunscharbeitstage pro Woche (optional)<input
+                            type="number"
+                            min="1"
+                            max="7"
+                            step="1"
+                            placeholder="Kein Wochenziel"
+                            :value="state.settings.preferredDaysPerWeek"
+                            @change="setPreferredDays"
+                    /></label>
+                    <p class="muted">
+                        Beispiel: 5 = möglichst eine 5-Tage-Woche. Teilwochen am
+                        Monatsrand werden anteilig berücksichtigt. Mehrere
+                        Schichten am selben Tag zählen als ein Arbeitstag.
+                    </p>
+                    <details v-if="weeklyGoals.length">
+                        <summary>Wochenziel und Plan vergleichen</summary>
+                        <table class="goal-summary">
+                            <thead>
+                                <tr>
+                                    <th>Person</th>
+                                    <th>ISO-Woche</th>
+                                    <th>Ziel (Tage)</th>
+                                    <th>Plan (Tage)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr
+                                    v-for="goal in weeklyGoals"
+                                    :key="goal.employeeId + goal.week"
+                                >
+                                    <td>
+                                        {{
+                                            state.employees.find(
+                                                (person) =>
+                                                    person.id ===
+                                                    goal.employeeId,
+                                            )?.name
+                                        }}
+                                    </td>
+                                    <td>{{ goal.week }}</td>
+                                    <td>
+                                        {{
+                                            goal.target.toLocaleString(
+                                                "de-DE",
+                                                { maximumFractionDigits: 2 },
+                                            )
+                                        }}
+                                    </td>
+                                    <td>{{ goal.actual }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </details>
                 </div>
             </section>
             <section v-else-if="tab === 'employees'" class="content">

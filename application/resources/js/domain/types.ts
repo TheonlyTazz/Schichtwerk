@@ -57,6 +57,7 @@ export interface Assignment {
 }
 
 export interface PlannerSettings {
+    preferredDaysPerWeek: number | null;
     maxConsecutiveDays: number;
     minRestMinutes: number;
     maxMinutesPerDay: number;
@@ -64,7 +65,7 @@ export interface PlannerSettings {
 }
 
 export interface PlannerState {
-    schemaVersion: 5;
+    schemaVersion: 6;
     month: string;
     roles: Role[];
     employees: Employee[];

@@ -141,8 +141,8 @@ def _periods(rule: JsonMap, days: Sequence[str]) -> List[Tuple[str, List[str]]]:
 
 def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], JsonMap]:
     _exact(state, ('schemaVersion','month','roles','employees','shifts','rules','assignments','settings'), 'planner')
-    if state.get("schemaVersion") != 5:
-        raise MatrixInputError("schemaVersion must be 5")
+    if state.get("schemaVersion") != 6:
+        raise MatrixInputError("schemaVersion must be 6")
     month = _str(state, "month")
     days = _month_days(month)
     roles = [_map(x, "role") for x in _list(state, "roles")]
@@ -223,7 +223,8 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
         if cast(str, a["id"]) in assignment_ids or (eid, sid, ad) in assignment_keys: raise MatrixInputError("duplicate assignment")
         assignment_ids.add(cast(str, a["id"])); assignment_keys.add((eid, sid, ad))
         _date(ad)
-    _exact(settings, ("minRestMinutes","maxMinutesPerDay","objective","maxConsecutiveDays"), "settings")
+    _exact(settings, ("minRestMinutes","maxMinutesPerDay","objective","maxConsecutiveDays","preferredDaysPerWeek"), "settings")
+    if settings["preferredDaysPerWeek"] is not None and not 1 <= _int(settings, "preferredDaysPerWeek") <= 7: raise MatrixInputError("preferredDaysPerWeek must be 1 to 7")
     _int(settings, "maxConsecutiveDays");
     if cast(int, settings["maxConsecutiveDays"]) < 1: raise MatrixInputError("maxConsecutiveDays must be positive")
     _int(settings, "minRestMinutes"); _int(settings, "maxMinutesPerDay");
@@ -312,6 +313,16 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
         key = (cnd.employee, cnd.date)
         if key not in day_vars:
             day_vars[key] = var_count; var_count += 1
+    day_goals: Dict[Tuple[str,int,int], Tuple[int,int,float,List[str]]] = {}
+    if settings["preferredDaysPerWeek"] is not None:
+        weeks: Dict[Tuple[int,int],List[str]] = {}
+        for date in days:
+            week = _date(date).isocalendar(); weeks.setdefault((week.year, week.week), []).append(date)
+        for employee in employees:
+            if not employee["active"]: continue
+            for (year, week), week_dates in weeks.items():
+                day_goals[(cast(str,employee["id"]),year,week)] = (var_count, var_count+1, cast(int,settings["preferredDaysPerWeek"])*len(week_dates)/7, week_dates)
+                var_count += 2
     if var_count > 50000: raise MatrixInputError("expanded matrix exceeds 50000 variables")
     A = lil_matrix((0, var_count), dtype=float); lower: List[float] = []; upper: List[float] = []
     def row(coeff: Mapping[int, float], lo: float = -math.inf, hi: float = math.inf) -> None:
@@ -382,6 +393,10 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
     # objective and target absolute deviation
     for eid, (p, q) in dev.items():
         row({i: candidates[i].minutes for i in by_emp.get(eid, [])} | {p: -1, q: 1}, lo=monthly_target_minutes(cast(int, emp_map[eid]["weeklyTargetMinutes"]), month), hi=monthly_target_minutes(cast(int, emp_map[eid]["weeklyTargetMinutes"]), month))
+    for (eid, _, _), (plus, minus, target, week_dates) in day_goals.items():
+        coefficients = {day_vars[(eid,date)]: 1 for date in week_dates if (eid,date) in day_vars}
+        coefficients[plus] = -1; coefficients[minus] = 1
+        row(coefficients, lo=target, hi=target)
     c = np.zeros(var_count)
     secondary_scale = 1.0 / (sum(x.minutes for x in candidates) + 1)
     for i, x in enumerate(candidates): c[i] = x.minutes if settings["objective"] == "demand" else x.minutes * secondary_scale
@@ -392,11 +407,23 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
     for y in day_vars.values(): upper_bounds[y] = 1
     integrality = np.ones(var_count)
     for plus, minus in dev.values(): integrality[plus] = 0; integrality[minus] = 0
+    for plus, minus, _, _ in day_goals.values(): integrality[plus] = 0; integrality[minus] = 0
     result = milp(c, integrality=integrality, bounds=Bounds(np.zeros(var_count), upper_bounds), constraints=LinearConstraint(A.tocsr(), np.array(lower), np.array(upper)), options={"time_limit": max(0.1, timeout_seconds - (time.monotonic() - started))})
     if result.x is None:
         if result.status == 2:
             return {"status": "infeasible", "message": "Die konfigurierten Regeln und Sperren sind gemeinsam nicht erfüllbar.", "assignments": [], "issues": [_issue("Keine zulässige Kombination für die konfigurierten Regeln gefunden.")], "workingMinutes": 0}
         raise MatrixInputError("Innerhalb des Zeitlimits wurde keine zulässige Lösung gefunden. Der Entwurf bleibt unverändert.")
+    all_optimal = result.status == 0
+    if day_goals:
+        if timeout_seconds - (time.monotonic() - started) < 0.1: raise MatrixInputError("Zeitlimit vor Wochenziel-Optimierung erreicht")
+        primary_score = float(np.dot(c, result.x))
+        row({i: float(value) for i, value in enumerate(c) if value != 0}, hi=primary_score + 1e-6)
+        goal_objective = np.zeros(var_count)
+        for plus, minus, _, _ in day_goals.values(): goal_objective[plus] = 1; goal_objective[minus] = 1
+        result = milp(goal_objective, integrality=integrality, bounds=Bounds(np.zeros(var_count), upper_bounds), constraints=LinearConstraint(A.tocsr(), np.array(lower), np.array(upper)), options={"time_limit": max(0.1, timeout_seconds - (time.monotonic() - started))})
+        if result.x is None: raise MatrixInputError("Wochenziel konnte im Zeitlimit nicht verbessert werden; der Entwurf bleibt unveraendert")
+        if float(np.dot(c,result.x)) > primary_score + 1e-4: raise RuntimeError("Weekly goal degraded primary objective")
+        all_optimal = all_optimal and result.status == 0
     if not np.all(np.isfinite(result.x)) or np.any(np.abs(result.x[integrality == 1] - np.rint(result.x[integrality == 1])) > 1e-5):
         raise RuntimeError("Invalid non-integral solver candidate")
     chosen = [candidates[i] for i in range(n) if result.x[i] > 0.5]
@@ -406,7 +433,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
             if x["employeeId"] == a["employeeId"] and x["shiftId"] == a["shiftId"] and x["date"] == a["date"]: x["id"] = a["id"]; x["locked"] = True
     issues = validate_result(cast(JsonMap, state), out)
     if issues: raise RuntimeError("Solver candidate failed independent hard-constraint validation")
-    return {"status": "optimal" if result.status == 0 else "feasible", "message": "Zulässigen Plan berechnet." if result.status == 0 else "Zulässigen Plan innerhalb des Zeitlimits gefunden; Optimalität nicht nachgewiesen.", "assignments": out, "issues": [], "workingMinutes": sum(c.minutes for c in chosen)}
+    return {"status": "optimal" if all_optimal else "feasible", "message": "Zulässigen Plan berechnet." if all_optimal else "Zulässigen Plan innerhalb des Zeitlimits gefunden; Optimalität nicht nachgewiesen.", "assignments": out, "issues": [], "workingMinutes": sum(c.minutes for c in chosen)}
 
 
 def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[str, object]]) -> List[Dict[str, object]]:

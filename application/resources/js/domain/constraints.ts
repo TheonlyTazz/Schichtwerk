@@ -39,7 +39,7 @@ const isoWeek = (date: string): string => {
     );
     return `${year}-W${String(week).padStart(2, "0")}`;
 };
-export { daysInMonth };
+export { daysInMonth, isoWeek };
 
 export function shiftMinutes(shift: Shift): number {
     const parse = (s: string): number => {

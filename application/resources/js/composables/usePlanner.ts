@@ -73,6 +73,19 @@ export function usePlanner() {
             throw new Error("Ungültiges Eingabefeld");
         return event.target.value === "" ? null : event.target.valueAsNumber;
     }
+    function setPreferredDays(event: Event): void {
+        if (!(event.target instanceof HTMLInputElement))
+            throw new Error("Invalid goal field");
+        if (
+            !commit((draft) => {
+                draft.settings.preferredDaysPerWeek = nullableInput(event);
+            })
+        )
+            event.target.value =
+                state.value.settings.preferredDaysPerWeek === null
+                    ? ""
+                    : String(state.value.settings.preferredDaysPerWeek);
+    }
     function setConsecutiveDays(event: Event): void {
         if (!(event.target instanceof HTMLInputElement))
             throw new Error("Ungültiges Eingabefeld");
@@ -531,6 +544,7 @@ export function usePlanner() {
         nullableInput,
         setSetting,
         setConsecutiveDays,
+        setPreferredDays,
         setObjective,
         addAssignment,
         removeAssignment,

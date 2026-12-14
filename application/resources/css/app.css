@@ -473,3 +473,56 @@ button:focus-visible {
     outline: 2px solid #c08032;
     outline-offset: 2px;
 }
+
+.goal-summary {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 12px;
+    font-size: 13px;
+}
+.goal-summary th,
+.goal-summary td {
+    text-align: left;
+    padding: 8px;
+    border-bottom: 1px solid #d7ded6;
+}
+
+.assignment-grid .hours-column {
+    min-width: 70px;
+    width: 70px;
+    max-width: 70px;
+    position: sticky;
+    z-index: 2;
+    background: #fff;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    vertical-align: middle;
+}
+.assignment-grid .hours-target {
+    left: 160px;
+}
+.assignment-grid .hours-planned {
+    left: 230px;
+}
+.assignment-grid .hours-difference {
+    left: 300px;
+    border-right: 2px solid #cad4cb;
+}
+.assignment-grid thead .hours-column {
+    background: #eef1e8;
+    z-index: 4;
+}
+.assignment-grid .hours-negative {
+    color: #966229;
+}
+
+.assignment-grid .employee-column {
+    width: 160px;
+    max-width: 160px;
+    overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+    .assignment-grid .hours-column {
+        position: static;
+    }
+}

@@ -1,3 +1,5 @@
+import { employeeHourTotals } from "../application/resources/js/domain/hourTotals";
+import { weeklyWorkdayGoals } from "../application/resources/js/domain/goals";
 import { monthlyTargetMinutes } from "../application/resources/js/domain/targets";
 import { createEmptyPlanner, loadPlanner } from '../application/resources/js/domain/state';
 import { validatePlanner } from '../application/resources/js/domain/validation';
@@ -101,8 +103,9 @@ previous.schemaVersion = 2;
 previous.employees.forEach(employee => {employee.targetMinutes = employee.weeklyTargetMinutes; delete employee.weeklyTargetMinutes;});
 previous.shifts.forEach(shift => {delete shift.planRow; delete shift.companionShiftIds;});
 delete previous.settings.maxConsecutiveDays;
+delete previous.settings.preferredDaysPerWeek;
 const upgraded = validatePlanner(previous);
-assert(upgraded.schemaVersion === 5 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
+assert(upgraded.schemaVersion === 6 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
 
 const combined = fixture();
 combined.shifts[0].companionShiftIds = ['afternoon'];
@@ -126,8 +129,9 @@ assert(monthlyTargetMinutes(2310, '2026-12') === 10230, '31-day month');
 assert(monthlyTargetMinutes(null, '2026-12') === null, 'No target remains absent');
 assert(monthlyTargetMinutes(0, '2026-12') === 0, 'Zero target remains zero');
 rejects(() => monthlyTargetMinutes(10, '2026-13'), 'Bad month rejected');
-const legacyWeekly = JSON.parse(JSON.stringify(fixture())) as {schemaVersion: number; employees: Record<string, unknown>[]};
+const legacyWeekly = JSON.parse(JSON.stringify(fixture())) as {schemaVersion: number; settings: Record<string, unknown>; employees: Record<string, unknown>[]};
 legacyWeekly.schemaVersion = 4;
+delete legacyWeekly.settings.preferredDaysPerWeek;
 legacyWeekly.employees[0].targetMinutes = 2310;
 delete legacyWeekly.employees[0].weeklyTargetMinutes;
 assert(validatePlanner(legacyWeekly).employees[0].weeklyTargetMinutes === 2310, 'User confirmed numeric values must survive upgrade unchanged');
@@ -137,3 +141,11 @@ const managementOnly = {...permissions.shifts[0], allRoles: false, roleIds: [per
 assert(!allowedForEmployee(managementOnly, permissions.employees[0]), 'Unapproved role cannot work administration');
 permissions.employees[0].roleIds.push(permissions.roles[2].id);
 assert(allowedForEmployee(managementOnly, permissions.employees[0]), 'One matching role is sufficient for a multi-role employee');
+
+const totalsState=fixture();totalsState.employees[0].weeklyTargetMinutes=600;
+totalsState.assignments=[assignment('morning'),assignment('afternoon'),assignment('morning','2027-03-01')];
+const totals=employeeHourTotals(totalsState.employees[0],totalsState.month,totalsState.shifts,totalsState.assignments);
+assert(totals.planned===240 && totals.target===2400 && totals.difference===-2160,'Person totals combine rows and exclude other months');
+totalsState.settings.preferredDaysPerWeek=5;
+const workdays=weeklyWorkdayGoals(totalsState);
+assert(workdays.length===4 && workdays[0].actual===1 && workdays[0].target===5,'Two shifts count as one workday');

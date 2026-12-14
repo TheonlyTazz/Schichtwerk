@@ -57,3 +57,7 @@ Fuer den Monatsoptimierer wird das weiche Soll aus Wochenminuten mal Kalendertag
 ## PDF export
 
 Dienstplan > PDF exportieren downloads the visible month as an A4 landscape PDF. All employee planning rows, monthly targets/totals, locks, unavailable dates, a shift legend and conflict notes are included. Date headers repeat on additional pages. Generation and bundled fonts run locally in the browser; no employee data is sent to an external PDF service. This exports the saved planner state, not unfinished editor fields.
+
+## Soft weekly goals and visible hour totals (schema 6)
+
+preferredDaysPerWeek is optional (null disables it), integer 1-7. Weekly worked days count a person once per date across all planning rows. Partial ISO weeks use the visible calendar-day fraction. Hard rules remain binding. The optimizer first solves the existing objective; a second optimization improves weekly workday deviations without degrading that objective. Demand mode never adds work solely to fill the preferred week. Existing data upgrades with the goal disabled. The schedule shows person-level monthly target, planned hours and difference once across all rows; planned hours are not recorded attendance.

@@ -162,7 +162,8 @@ export function validatePlanner(input: unknown): PlannerState {
         root.schemaVersion !== 2 &&
         root.schemaVersion !== 3 &&
         root.schemaVersion !== 4 &&
-        root.schemaVersion !== 5
+        root.schemaVersion !== 5 &&
+        root.schemaVersion !== 6
     )
         throw new Error("Unsupported schemaVersion");
     const roleValues = array(root.roles, "roles");
@@ -194,7 +195,7 @@ export function validatePlanner(input: unknown): PlannerState {
                 "name",
                 "roleIds",
                 "active",
-                root.schemaVersion === 5
+                Number(root.schemaVersion) >= 5
                     ? "weeklyTargetMinutes"
                     : "targetMinutes",
                 "constraints",
@@ -212,7 +213,9 @@ export function validatePlanner(input: unknown): PlannerState {
         if (new Set(dates).size !== dates.length)
             throw new Error("duplicate unavailable date");
         const weeklyTargetMinutes = nullableInteger(
-            root.schemaVersion === 5 ? r.weeklyTargetMinutes : r.targetMinutes,
+            Number(root.schemaVersion) >= 5
+                ? r.weeklyTargetMinutes
+                : r.targetMinutes,
             `employees[${i}].weeklyTargetMinutes`,
         );
         monthlyTargetMinutes(weeklyTargetMinutes, month(root.month));
@@ -242,7 +245,7 @@ export function validatePlanner(input: unknown): PlannerState {
                 "breakMinutes",
                 "allRoles",
                 "roleIds",
-                ...(root.schemaVersion === 4 || root.schemaVersion === 5
+                ...(Number(root.schemaVersion) >= 4
                     ? ["planRow", "companionShiftIds"]
                     : []),
             ],
@@ -280,11 +283,11 @@ export function validatePlanner(input: unknown): PlannerState {
             start,
             end,
             planRow:
-                root.schemaVersion === 4 || root.schemaVersion === 5
+                Number(root.schemaVersion) >= 4
                     ? string(r.planRow, `shifts[${i}].planRow`).trim()
                     : "Allgemein",
             companionShiftIds:
-                root.schemaVersion === 4 || root.schemaVersion === 5
+                Number(root.schemaVersion) >= 4
                     ? ids(r.companionShiftIds, `shifts[${i}].companionShiftIds`)
                     : [],
             breakMinutes,
@@ -401,6 +404,7 @@ export function validatePlanner(input: unknown): PlannerState {
                   "maxMinutesPerDay",
                   "objective",
                   "maxConsecutiveDays",
+                  ...(root.schemaVersion === 6 ? ["preferredDaysPerWeek"] : []),
               ],
         "settings",
     );
@@ -411,6 +415,18 @@ export function validatePlanner(input: unknown): PlannerState {
             : integer(s.maxConsecutiveDays, "settings.maxConsecutiveDays");
     if (maxConsecutiveDays < 1)
         throw new Error("Maximale Folgetage müssen mindestens 1 sein");
+    const preferredDaysPerWeek =
+        root.schemaVersion === 6
+            ? nullableInteger(
+                  s.preferredDaysPerWeek,
+                  "settings.preferredDaysPerWeek",
+              )
+            : null;
+    if (
+        preferredDaysPerWeek !== null &&
+        (preferredDaysPerWeek < 1 || preferredDaysPerWeek > 7)
+    )
+        throw new Error("Wochenziel muss zwischen 1 und 7 Tagen liegen");
     const objective = string(s.objective, "settings.objective");
     if (objective !== "demand" && objective !== "targets")
         throw new Error("invalid objective");
@@ -421,7 +437,7 @@ export function validatePlanner(input: unknown): PlannerState {
     if (maxMinutesPerDay <= 0)
         throw new Error("settings.maxMinutesPerDay must be positive");
     return {
-        schemaVersion: 5,
+        schemaVersion: 6,
         month: month(root.month),
         roles,
         employees,
@@ -429,6 +445,7 @@ export function validatePlanner(input: unknown): PlannerState {
         rules,
         assignments,
         settings: {
+            preferredDaysPerWeek,
             maxConsecutiveDays,
             minRestMinutes: integer(
                 s.minRestMinutes,

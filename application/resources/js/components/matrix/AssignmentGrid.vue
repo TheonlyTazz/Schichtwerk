@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { employeeHourTotals } from "../../domain/hourTotals";
 import type { Assignment, Employee, Shift } from "../../domain/types";
 import {
     allowedForEmployee,
@@ -8,6 +9,7 @@ import {
 } from "../../domain/constraints";
 
 const props = defineProps<{
+    month: string;
     employees: Employee[];
     shifts: Shift[];
     dates: string[];
@@ -23,11 +25,26 @@ const emit = defineEmits<{
 const rows = computed(() =>
     props.employees.flatMap((employee) => {
         const labels = planningRows(employee, props.shifts, props.assignments);
-        if (!labels.length)
-            return [{ employee, label: "Keine freigegebenen Schichten" }];
-        return labels.map((label) => ({ employee, label }));
+        if (!labels.length) labels.push("Keine freigegebenen Schichten");
+        const totals = employeeHourTotals(
+            employee,
+            props.month,
+            props.shifts,
+            props.assignments,
+        );
+        return labels.map((label, index) => ({
+            employee,
+            label,
+            first: index === 0,
+            span: labels.length,
+            totals,
+        }));
     }),
 );
+const displayHours = (minutes: number | null): string =>
+    minutes === null
+        ? "–"
+        : (minutes / 60).toLocaleString("de-DE", { maximumFractionDigits: 2 });
 function forCell(
     employeeId: string,
     date: string,
@@ -65,6 +82,15 @@ function available(employee: Employee, date: string, label: string): Shift[] {
             <thead>
                 <tr>
                     <th class="employee-column">Mitarbeitende</th>
+                    <th class="hours-column hours-target">
+                        Soll<small>Std./Monat</small>
+                    </th>
+                    <th class="hours-column hours-planned">
+                        Ist (Plan)<small>Std./Monat</small>
+                    </th>
+                    <th class="hours-column hours-difference">
+                        Differenz<small>Stunden</small>
+                    </th>
                     <th v-for="date in dates" :key="date">
                         {{ date.slice(8, 10)
                         }}<small>{{
@@ -87,6 +113,32 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                             entry.employee.active ? "aktiv" : "inaktiv"
                         }}</small>
                     </th>
+                    <td
+                        v-if="entry.first"
+                        :rowspan="entry.span"
+                        class="hours-column hours-target"
+                    >
+                        {{ displayHours(entry.totals.target) }}
+                    </td>
+                    <td
+                        v-if="entry.first"
+                        :rowspan="entry.span"
+                        class="hours-column hours-planned"
+                    >
+                        {{ displayHours(entry.totals.planned) }}
+                    </td>
+                    <td
+                        v-if="entry.first"
+                        :rowspan="entry.span"
+                        class="hours-column hours-difference"
+                        :class="{
+                            'hours-negative':
+                                entry.totals.difference !== null &&
+                                entry.totals.difference < 0,
+                        }"
+                    >
+                        {{ displayHours(entry.totals.difference) }}
+                    </td>
                     <td
                         v-for="date in dates"
                         :key="date"
@@ -158,7 +210,7 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                     </td>
                 </tr>
                 <tr v-if="employees.length === 0">
-                    <td :colspan="dates.length + 1" class="empty-state">
+                    <td :colspan="dates.length + 4" class="empty-state">
                         Noch keine Mitarbeitenden angelegt.
                     </td>
                 </tr>

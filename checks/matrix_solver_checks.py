@@ -33,10 +33,10 @@ def rule(ident="need", **updates):
 
 
 def fixture():
-    return {"schemaVersion": 5, "month": "2027-02",
+    return {"schemaVersion": 6, "month": "2027-02",
             "roles": [{"id": "role", "name": "Generic role", "constraints": constraints()}],
             "employees": [], "shifts": [shift()], "rules": [], "assignments": [],
-            "settings": {"maxConsecutiveDays": 11,"minRestMinutes": 660, "maxMinutesPerDay": 600, "objective": "demand"}}
+            "settings": {"preferredDaysPerWeek": None, "maxConsecutiveDays": 11,"minRestMinutes": 660, "maxMinutesPerDay": 600, "objective": "demand"}}
 
 
 def assignment(ident, shift_id="morning", date="2027-02-01", **updates):
@@ -244,6 +244,39 @@ class MatrixChecks(unittest.TestCase):
         self.assertTrue(validate_result(value, [assignment("forbidden")]))
         value["employees"][0]["roleIds"].append("management")
         self.assertEqual(solve(value)["status"], "optimal")
+
+    def test_soft_five_day_goal_does_not_add_unneeded_work(self):
+        value = fixture(); value["employees"] = [employee()]
+        value["settings"]["preferredDaysPerWeek"] = 5
+        self.assertEqual(solve(value)["assignments"], [])
+
+    def test_soft_weekly_goal_distributes_days_without_changing_work(self):
+        value = fixture(); value["employees"] = [employee()]
+        value["settings"]["preferredDaysPerWeek"] = 5
+        value["rules"] = [rule(scope="month", metric="assignments", min=20, max=20, dates=[])]
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(len(result["assignments"]), 20)
+        from datetime import date
+        weeks = {}
+        for item in result["assignments"]:
+            week = date.fromisoformat(item["date"]).isocalendar().week
+            weeks.setdefault(week,set()).add(item["date"])
+        self.assertEqual(sorted(len(days) for days in weeks.values()), [5,5,5,5])
+        value["employees"][0]["constraints"]["maxDaysPerWeek"] = 4
+        value["rules"][0].update(min=16,max=16)
+        result=solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(len(result["assignments"]),16)
+        self.assertFalse(validate_result(value,result["assignments"]))
+
+    def test_soft_goal_preserves_hour_targets_and_locks(self):
+        value=fixture();value["employees"]=[employee(weeklyTargetMinutes=600)]
+        value["settings"].update(preferredDaysPerWeek=5,objective="targets")
+        value["assignments"]=[assignment("locked")]
+        result=solve(value)
+        self.assertEqual(result["workingMinutes"],2400)
+        self.assertIn("locked",[item["id"] for item in result["assignments"]])
 
 
 if __name__ == "__main__":
