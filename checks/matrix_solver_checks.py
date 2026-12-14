@@ -71,6 +71,55 @@ def grouped_fixture():
 
 
 class MatrixChecks(unittest.TestCase):
+    def test_cross_month_rest_uses_latest_overnight_end_and_suggests_coverage(self):
+        value = fixture()
+        value["employees"] = [employee()]
+        value["shifts"] += [shift("previous", "23:00", "03:00"), shift("earlier", "18:00", "22:00")]
+        value["rules"] = [rule(shiftIds=["morning"])]
+        value["assignments"] = [assignment("previous", "previous", "2027-01-31", locked=False),
+                                assignment("earlier", "earlier", "2027-01-31", locked=False)]
+        baseline = copy.deepcopy(value)
+        result = solve(value)
+        self.assertEqual(value, baseline)
+        self.assertEqual(result["status"], "infeasible")
+        self.assertTrue(any("2027-01-31" in item["message"] and "Ruhezeit" in item["message"] for item in result["issues"]))
+        value["employees"].append(employee("replacement"))
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual([item["employeeId"] for item in result["assignments"]], ["replacement"])
+        self.assertEqual(result["workingMinutes"], 120)
+        self.assertEqual(validate_result(value, result["assignments"]), [])
+        forced = assignment("bad", locked=False)
+        self.assertTrue(any("Ruhezeit" in item["message"] for item in validate_result(value, [forced])))
+
+    def test_cross_month_rest_after_last_day_applies_to_protected_assignment(self):
+        value = fixture()
+        value["month"] = "2026-12"
+        value["employees"] = [employee()]
+        value["shifts"] += [shift("closing", "20:00", "21:00"), shift("earliest", "07:59", "09:59")]
+        value["assignments"] = [assignment("current", "closing", "2026-12-31"),
+                                assignment("next", "earliest", "2027-01-01", locked=False),
+                                assignment("later", "morning", "2027-01-01", locked=False)]
+        result = solve(value)
+        self.assertEqual(result["status"], "infeasible")
+        self.assertIn("2027-01-01", result["issues"][0]["message"])
+        value["shifts"][-1].update(start="08:00", end="09:59")
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(result["assignments"], [value["assignments"][0]])
+        self.assertEqual(result["workingMinutes"], 60)
+
+    def test_cross_month_rejects_overlap_even_without_minimum_rest(self):
+        value = fixture()
+        value["employees"] = [employee()]
+        value["settings"]["minRestMinutes"] = 0
+        value["shifts"] += [shift("overnight", "23:00", "09:00")]
+        value["assignments"] = [assignment("last-month", "overnight", "2027-01-31")]
+        value["rules"] = [rule(shiftIds=["morning"])]
+        self.assertEqual(solve(value)["status"], "infeasible")
+        value["shifts"][-1]["end"] = "08:00"
+        self.assertEqual(solve(value)["status"], "optimal")
+
     def test_replan_from_date_preserves_original_id_and_unlocked_flag(self):
         value = fixture()
         value["employees"] = [employee()]

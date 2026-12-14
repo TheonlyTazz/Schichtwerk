@@ -360,6 +360,37 @@ def _fixed_assignments(existing: Sequence[JsonMap], month: str, from_date: Optio
             and (a["locked"] or (from_date is not None and cast(str, a["date"]) < from_date))]
 
 
+def _edge_shifts(existing: Sequence[JsonMap], shifts: Mapping[str, JsonMap], month: str) -> Tuple[Dict[str, Tuple[int, str]], Dict[str, Tuple[int, str]]]:
+    """For each employee, keep the latest prior end and the earliest later start."""
+    prior: Dict[str, Tuple[int, str]] = {}
+    later: Dict[str, Tuple[int, str]] = {}
+    for item in existing:
+        day = cast(str, item["date"])
+        if day[:7] == month: continue
+        eid = cast(str, item["employeeId"])
+        _, start, end = _candidate_minutes(shifts[cast(str, item["shiftId"])])
+        base = _date(day).toordinal()*1440
+        if day[:7] < month:
+            prior[eid] = max(prior.get(eid, (0, "")), (base+end, day))
+        else:
+            later[eid] = min(later.get(eid, (base+start, day)), (base+start, day))
+    return prior, later
+
+
+def _edge_rest(start: int, end: int, prior: Optional[Tuple[int, str]],
+               later: Optional[Tuple[int, str]], rest: int) -> Optional[str]:
+    if prior is not None and start-prior[0] < rest:
+        return prior[1]
+    if later is not None and later[0]-end < rest:
+        return later[1]
+    return None
+
+
+def _edge_issue(eid: str, day: str, other_day: str) -> Dict[str, object]:
+    return _issue(f"{day}: Ruhezeit zum bestehenden Dienst am {other_day} unterschritten.",
+                  employeeId=eid, date=day)
+
+
 def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from_date: Optional[str] = None) -> Dict[str, object]:
     started = time.monotonic()
     month, days, roles, employees, shifts, rules, existing, settings = _prepare(cast(JsonMap, state))
@@ -372,6 +403,9 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
     role_map = {cast(str, r["id"]): _constraints(_map(r["constraints"], "constraints")) for r in roles}
     role_ids_by_emp = {cast(str, e["id"]): set(cast(List[str], _list(e, "roleIds"))) for e in employees}
     shift_map = {cast(str, s["id"]): s for s in shifts}; emp_map = {cast(str, e["id"]): e for e in employees}
+    prior, later = _edge_shifts(existing, shift_map, month)
+    rest = cast(int, settings["minRestMinutes"])
+    edge_blocks: Dict[Tuple[str, str, str], str] = {}
     effective_limits: Dict[str, Dict[str, Optional[int]]] = {}
     for e in employees:
         eid = cast(str, e["id"]); ec = _constraints(_map(e["constraints"], "constraints")); limits: Dict[str, Optional[int]] = {}
@@ -400,6 +434,10 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
                 if not s["allRoles"] and not (eroles & sroles): continue
                 mins, st, en = _candidate_minutes(s)
                 if _overlapping_absence(typed_by_emp[eid], ordinal, en, anchors[eid]): continue
+                conflict = _edge_rest(ordinal*1440+st, ordinal*1440+en, prior.get(eid), later.get(eid), rest)
+                if conflict is not None:
+                    edge_blocks[eid, d, cast(str, s["id"])] = conflict
+                    continue
                 candidates.append(Candidate(eid, cast(str, s["id"]), d, mins, st, en))
     if len(candidates) > 500000: raise MatrixInputError("matrix exceeds solver capacity")
     n = len(candidates); rule_periods: List[Tuple[JsonMap, str, List[str]]] = []
@@ -417,6 +455,10 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         eid, date, sid = (cast(str, assignment[k]) for k in ("employeeId", "date", "shiftId"))
         idx = candidate_index.get((eid, date, sid))
         if idx is None:
+            boundary = edge_blocks.get((eid, date, sid))
+            if boundary is not None:
+                lock_issues.append(_edge_issue(eid, date, boundary))
+                continue
             code = shift_map[sid]["code"]
             _, _, end = _candidate_minutes(shift_map[sid])
             conflict = _overlapping_absence(typed_by_emp[eid], _date(date).toordinal(), end, anchors[eid])
@@ -440,6 +482,19 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
     rule_matches: List[List[int]] = []
     grouped: Dict[Tuple[str, str], List[Tuple[int, int, Set[str]]]] = {}
     coverage_issues: List[Dict[str, object]] = []
+    edge_hints: Dict[Tuple[str, str], Dict[str, object]] = {}
+    def note_edge_hints(rule_index: int) -> None:
+        if len(edge_hints) >= 3: return
+        rule, _, period_dates = rule_periods[rule_index]
+        wanted_dates = set(period_dates)
+        wanted_roles = set(cast(List[str], rule["roleIds"]))
+        wanted_shifts = set(cast(List[str], rule["shiftIds"]))
+        for (eid, day, sid), other_day in edge_blocks.items():
+            if day not in wanted_dates or (wanted_shifts and sid not in wanted_shifts): continue
+            if wanted_roles and not wanted_roles & role_ids_by_emp[eid]: continue
+            edge_hints.setdefault((eid, day), _edge_issue(eid, day, other_day))
+            if len(edge_hints) >= 3: break
+
     for ri, (r, label, pdates) in enumerate(rule_periods):
         if time.monotonic() - started >= timeout_seconds:
             raise MatrixInputError("Zeitlimit bei der Prüfung der Besetzungsregeln erreicht")
@@ -466,6 +521,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
                 key = (pdates[0], cast(str, r["staffingGroup"]))
                 grouped.setdefault(key, []).append((ri, floor, {candidates[i].employee for i in eligible}))
             if limit < floor:
+                note_edge_hints(ri)
                 coverage_issues.append(_issue(f'{label} · {r["name"]}: mindestens {quantity(floor)} benötigt, '
                                               f'höchstens {quantity(limit)} möglich. Fehlzahl: mindestens {floor - limit}.',
                                               **meta))
@@ -478,7 +534,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         if len(coverage_issues) >= 20:
             break
     if coverage_issues:
-        return _infeasible("Mindestens eine Besetzungsregel kann nicht erfüllt werden." + range_hint, coverage_issues)
+        return _infeasible("Mindestens eine Besetzungsregel kann nicht erfüllt werden." + range_hint, coverage_issues + list(edge_hints.values()))
     for (date, group), members in grouped.items():
         if time.monotonic() - started >= timeout_seconds:
             raise MatrixInputError("Zeitlimit bei der Prüfung der Besetzungsgruppen erreicht")
@@ -486,11 +542,13 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         required = sum(floor for floor, _ in needs)
         possible = _maximum_coverage(needs)
         if possible < required:
+            for rule_index, _, _ in members:
+                note_edge_hints(rule_index)
             coverage_issues.append(_group_issue(date, group, required, possible))
             if len(coverage_issues) >= 20:
                 break
     if coverage_issues:
-        return _infeasible("Mindestens eine Besetzungsgruppe kann nicht erfüllt werden." + range_hint, coverage_issues)
+        return _infeasible("Mindestens eine Besetzungsgruppe kann nicht erfüllt werden." + range_hint, coverage_issues + list(edge_hints.values()))
     if not candidates:
         return {"status": "optimal", "message": "Leere Planung: keine Einsätze erforderlich.", "assignments": [], "issues": [], "workingMinutes": 0}
     # assignment variables, then rule employee indicator variables, then target deviation variables
@@ -565,8 +623,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         dl = effective_limits[eid]["maxDaysPerWeek"]
         if dl is not None:
             row({day_vars[(eid, d)]: 1 for d in {candidates[i].date for i in inds}}, hi=dl)
-    # pairwise overlap/rest across all dates (including overnight end)
-    rest = cast(int, settings["minRestMinutes"])
+    # pairwise overlap/rest across the visible dates (including overnight end)
     for emp_candidates in by_emp.values():
         for pos, i in enumerate(emp_candidates):
           for j in emp_candidates[pos + 1:]:
@@ -720,6 +777,8 @@ def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[s
     intervals: Dict[str, List[Tuple[str, int, int, int]]] = {}
     typed_by_emp = {eid: _typed_absences(e) for eid, e in employee_map.items()}
     anchors = {eid: _weekend_anchor(e) for eid, e in employee_map.items()}
+    prior, later = _edge_shifts(existing, shift_map, month)
+    edge_checked: Set[Tuple[str, str, str]] = set()
     for assignment in assignments:
         eid, sid, date = _str(assignment,"employeeId"), _str(assignment,"shiftId"), _str(assignment,"date")
         ident = _str(assignment,"id")
@@ -740,6 +799,10 @@ def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[s
         if conflict:
             issues.append(_issue(f"Einsatz überschneidet sich mit {conflict[0]} am {conflict[1]}.", employeeId=eid, date=date))
         absolute = ordinal*1440
+        boundary = _edge_rest(absolute+start, absolute+end, prior.get(eid), later.get(eid), cast(int, settings["minRestMinutes"]))
+        if boundary is not None and (eid, date, boundary) not in edge_checked:
+            edge_checked.add((eid, date, boundary))
+            issues.append(_edge_issue(eid, date, boundary))
         intervals.setdefault(eid,[]).append((date,absolute+start,absolute+end,minutes))
     for assignment in assignments:
         eid, sid, date = _str(assignment,"employeeId"), _str(assignment,"shiftId"), _str(assignment,"date")

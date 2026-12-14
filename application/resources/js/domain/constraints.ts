@@ -166,6 +166,13 @@ export function maximumStaffingCoverage(needs: StaffingNeed[]): number {
     return covered;
 }
 
+function shiftTimes(date: string, shift: Shift) {
+    const day = dateValue(date);
+    const clock = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
+    const start = clock(shift.start), end = clock(shift.end);
+    return { start: day + start * 60000, end: day + (end <= start ? end + 1440 : end) * 60000 };
+}
+
 export function checkAssignments(
     state: PlannerState,
     assignments: Assignment[] = state.assignments,
@@ -175,12 +182,24 @@ export function checkAssignments(
         shiftById = new Map(state.shifts.map((s) => [s.id, s]));
     const monthDays = new Set(daysInMonth(state.month));
     const visible = assignments.filter((a) => monthDays.has(a.date));
-    if (assignments.some((a) => !monthDays.has(a.date)))
-        issues.push({
-            severity: "warning",
-            message:
-                "Cross-month assignments are retained but hard checks cover only the visible month",
-        });
+    const priorEnd = new Map<string, { time: number; date: string }>();
+    const laterStart = new Map<string, { time: number; date: string }>();
+    for (const assignment of assignments) {
+        if (monthDays.has(assignment.date)) continue;
+        const shift = shiftById.get(assignment.shiftId);
+        if (!shift || !employeeById.has(assignment.employeeId)) continue;
+        try { shiftMinutes(shift); } catch { continue; }
+        const { start, end } = shiftTimes(assignment.date, shift);
+        if (assignment.date.slice(0, 7) < state.month) {
+            const previous = priorEnd.get(assignment.employeeId);
+            if (!previous || end > previous.time || (end === previous.time && assignment.date > previous.date))
+                priorEnd.set(assignment.employeeId, { time: end, date: assignment.date });
+        } else {
+            const next = laterStart.get(assignment.employeeId);
+            if (!next || start < next.time)
+                laterStart.set(assignment.employeeId, { time: start, date: assignment.date });
+        }
+    }
     const seen = new Set<string>();
     const absentAssignments = new Set<Assignment>();
     const intervals = new Map<string, Interval[]>();
@@ -263,16 +282,7 @@ export function checkAssignments(
             });
             continue;
         }
-        const startDay = dateValue(a.date),
-            startClock =
-                Number(shift.start.slice(0, 2)) * 60 +
-                Number(shift.start.slice(3)),
-            endClock =
-                Number(shift.end.slice(0, 2)) * 60 + Number(shift.end.slice(3));
-        const start = startDay + startClock * 60000,
-            end =
-                startDay +
-                (endClock <= startClock ? 1440 + endClock : endClock) * 60000;
+        const { start, end } = shiftTimes(a.date, shift);
         const list = intervals.get(a.employeeId) ?? [];
         list.push({ assignment: a, start, end, minutes, date: a.date });
         intervals.set(a.employeeId, list);
@@ -338,6 +348,21 @@ export function checkAssignments(
                     employeeId,
                     date: byStartDate[i][0],
                 });
+        }
+        const seenEdges = new Set<string>();
+        for (const interval of list) {
+            const rest = state.settings.minRestMinutes * 60000;
+            const prior = priorEnd.get(employeeId), later = laterStart.get(employeeId);
+            const conflict = prior && interval.start - prior.time < rest ? prior
+                : later && later.time - interval.end < rest ? later : null;
+            if (!conflict) continue;
+            const edge = `${interval.date}/${conflict.date}`;
+            if (seenEdges.has(edge)) continue;
+            seenEdges.add(edge);
+            issues.push({
+                severity: "error", employeeId, date: interval.date,
+                message: `${interval.date}: Ruhezeit zum bestehenden Dienst am ${conflict.date} unterschritten.`,
+            });
         }
         const visibleDates = [...byDate.keys()];
         const dateSet = new Set(visibleDates);

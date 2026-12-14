@@ -119,6 +119,25 @@ const weekly = { ...rule('assignments', 2, 2), scope: 'week' as const, dates: []
 assert(rulePeriods(weekly, '2027-02').length === 4, 'ISO weeks must be grouped consistently');
 console.log('Synthetic matrix domain checks passed: empty state, storage reset, counting, additive limits, references and intervals.');
 
+const boundary = fixture();
+boundary.shifts.push(night);
+boundary.assignments = [assignment("night", "2027-01-31"), assignment("morning", "2027-02-01")];
+const boundaryIssues = checkAssignments(validatePlanner(boundary));
+assert(boundaryIssues.some(issue => issue.severity === "error" && issue.date === "2027-02-01"
+    && issue.message.includes("2027-01-31")), "Previous month overnight duty limits rest on the first day");
+boundary.assignments = [assignment("night", "2027-02-28"), assignment("morning", "2027-03-01")];
+assert(checkAssignments(boundary).some(issue => issue.severity === "error" && issue.date === "2027-02-28"
+    && issue.message.includes("2027-03-01")), "A following-month duty limits rest on the last day");
+assert(employeeHourTotals(boundary.employees[0], boundary.month, boundary.shifts, boundary.assignments).planned === 450,
+    "The next month remains outside monthly working totals");
+boundary.settings.minRestMinutes = 120;
+assert(!checkAssignments(boundary).some(issue => issue.severity === "error"), "An exact cross-month rest interval is accepted");
+boundary.settings.minRestMinutes = 0;
+boundary.shifts[0] = {...boundary.shifts[0], start: "05:59"};
+assert(checkAssignments(boundary).some(issue => issue.severity === "error"), "Cross-month overlap is rejected even with zero rest");
+boundary.assignments = [assignment("night", "2027-01-30"), assignment("morning", "2027-01-31")];
+assert(!checkAssignments(boundary).some(issue => issue.severity === "error"), "Conflicts entirely outside the selected month do not block it");
+
 const globalState = fixture();
 globalState.employees[0].constraints.maxConsecutiveDays = 20;
 globalState.assignments = Array.from({length: 12}, (_, i) => assignment('morning', `2027-02-${String(i+1).padStart(2,'0')}`));

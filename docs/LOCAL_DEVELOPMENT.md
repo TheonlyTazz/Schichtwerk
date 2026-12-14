@@ -36,3 +36,7 @@ Der Solver-Endpunkt POST /api/matrix/optimize validiert Eingaben und Ergebnisse.
 ### Neuplanung ab Stichtag
 
 Im Dienstplan den „Planungszeitraum“ auf „Ab …“ setzen und auf „Optimieren“ klicken. Frühere Tage im Monat bleiben unverändert, auch wenn dort nichts eingetragen ist. Bereits gesperrte Einsätze bleiben unabhängig vom Zeitraum geschützt. Für Stunden, Besetzung und Ruhezeiten zählen frühere Einsätze weiterhin mit. Liegt ein ungelöster Konflikt vor dem Stichtag, zeigt Schichtwerk ihn an, statt den bisherigen Plan zu überschreiben. Dann kann Tina den früheren Zeitraum gezielt öffnen oder den Entwurf manuell korrigieren.
+
+### Ruhezeit am Monatswechsel
+
+Für Beginn und Ende des Monats werden vorhandene Dienste aus anderen Monaten derselben Person berücksichtigt, auch wenn sie nicht gesperrt sind. Sie können einen neuen Einsatz ausschließen, werden dabei aber nicht umgeplant oder auf die Monatsstunden angerechnet. Ist der Nachbarmonat noch leer, kann die Prüfung keine dortigen Einsätze voraussehen. Wochenlimits und Folgetage werden weiterhin nur im sichtbaren Monat geprüft.

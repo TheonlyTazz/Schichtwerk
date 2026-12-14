@@ -285,7 +285,7 @@ function addAbsence(): void {
                 </div>
                 <p id="optimize-range-help" class="muted">
                     Tage vor dem Stichtag bleiben einschließlich leerer Felder unverändert.
-                    Besetzung, Stunden und Ruhezeiten werden weiterhin für den ganzen Monat geprüft.
+                    Besetzung und Stunden zählen für den ganzen Monat. Für die Ruhezeit zählen auch vorhandene Dienste aus anderen Monaten.
                 </p>
                 <section v-if="optimizerIssues.length" class="settings-card" aria-live="polite">
                     <h2>Warum kein Plan gefunden wurde</h2>
