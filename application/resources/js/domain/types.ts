@@ -44,6 +44,7 @@ export interface CoverageRule {
     max: number | null;
     roleIds: string[];
     shiftIds: string[];
+    staffingGroup: string | null;
     weekdays: number[];
     dates: string[];
 }
@@ -70,7 +71,7 @@ export interface PlannerSettings extends TargetCalendarSettings {
 }
 
 export interface PlannerState {
-    schemaVersion: 7;
+    schemaVersion: 8;
     month: string;
     roles: Role[];
     employees: Employee[];

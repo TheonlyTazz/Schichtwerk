@@ -18,6 +18,7 @@ const emit = defineEmits<{
                 >
             </div>
             <div class="rule-summary">
+                <span v-if="rule.staffingGroup">Gruppe: {{ rule.staffingGroup }} · getrennte Plätze</span>
                 <span
                     >{{ rule.min === null ? "—" : rule.min }} bis
                     {{ rule.max === null ? "—" : rule.max }}</span

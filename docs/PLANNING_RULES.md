@@ -53,3 +53,30 @@ Fuer den Monatsoptimierer wird das weiche Soll aus Wochenminuten mal Kalendertag
 ## Berechnungsgrundlage für das Monatssoll (Schema 7)
 
 Unter **Dienstplan → Monatssoll** ist die bisherige Rechnung mit Kalendertagen (Wochenstunden × Kalendertage ÷ 7) weiterhin Standard, auch bei der Übernahme alter Entwürfe. Alternativ rechnet **Montag bis Freitag** mit Wochenstunden × gezählten Wochentagen ÷ 5. Ausgeschlossene Daten gelten nur für das Monatssoll; sie schränken weder Besetzungsregeln noch Schichtzuweisungen ein. Feiertage werden nicht automatisch abgezogen. Die Ausnahmen bleiben beim Monatswechsel gespeichert; Übersichten, PDF und Optimierer verwenden dieselbe Grundlage. Das Ergebnis wird auf ganze Minuten gerundet.
+
+
+## Getrennte Mindestplätze (Schema 8)
+
+Unter **Regelmatrix → Regel** kann eine tägliche Mitarbeitenden-Regel einem optionalen
+**Besetzungsgruppen**-Kürzel zugeordnet werden. Gleiche Kürzel verbinden die Mindestzahlen
+aktiver Regeln am selben Datum. Jede Person kann pro Gruppe und Datum höchstens einen
+Mindestplatz füllen, auch wenn sie mehrere passende Rollen besitzt oder mehrere passende
+Schichten arbeitet. Schichten außerhalb dieser Gruppe können weiterhin mit derselben
+Person besetzt werden, sofern Freigaben, Arbeitszeit und Überschneidungsregeln es erlauben.
+
+Beispiel: Zwei Regeln mit Kürzel `kueche`, Minimum 2 für den ersten Einsatztyp und Minimum 1
+für den zweiten. Rolle und Schichten je Regel ausdrücklich wählen; reservierte Mindestplätze
+brauchen drei verschiedene geeignete Personen. Zusätzliche Kräfte nicht in den Filtern
+zulassen. Alle sieben Wochentage gewählt und keine Datumsfilter bedeutet täglich, auch am
+Wochenende und an Feiertagen. Ausnahmen beim Monatssoll ändern die Besetzung nicht.
+
+Ein Maximum begrenzt weiterhin **alle** tatsächlich passenden Personen einer Regel,
+nicht nur die zugeteilten Mindestplätze. Eine ungruppierte Regel bleibt unabhängig
+und kann Personen mitzählen, die bereits in einer Gruppe zählen. Die Gruppen ändern
+keine Schichten, Qualifikationen, Zeiten oder Wochenendrotationen. Bestehende Regeln
+bleiben beim Laden ungruppiert; Küche und Einsatztypen sind keine Programmvorgabe.
+
+Der Optimierer prüft zunächst, wie viele Plätze mit den grundsätzlich berechtigten
+Personen besetzbar sind. Bei einem nachgewiesenen Engpass zeigt er Datum, Gruppe und
+Mindestfehlzahl. Die Planprüfung prüft die tatsächlichen Einsätze separat. Beide können
+passende Personen umverteilen, statt nach Reihenfolge der Regeln zu entscheiden.

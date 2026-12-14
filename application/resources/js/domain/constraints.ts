@@ -126,6 +126,45 @@ type Interval = {
     minutes: number;
     date: string;
 };
+interface StaffingNeed {
+    minimum: number;
+    people: Set<string>;
+}
+
+// Capacitated bipartite matching: move a person to a different qualifying
+// rule if that frees a place for someone with fewer options.
+export function maximumStaffingCoverage(needs: StaffingNeed[]): number {
+    const options = new Map<string, number[]>();
+    const seats = needs.map((): string[] => []);
+    needs.forEach((need, index) => {
+        for (const id of [...need.people].sort()) {
+            const choices = options.get(id) ?? [];
+            choices.push(index);
+            options.set(id, choices);
+        }
+    });
+    function assign(id: string, seen: Set<number>): boolean {
+        for (const index of options.get(id) ?? []) {
+            if (seen.has(index)) continue;
+            seen.add(index);
+            if (seats[index].length < needs[index].minimum) {
+                seats[index].push(id);
+                return true;
+            }
+            for (let seat = 0; seat < seats[index].length; seat += 1) {
+                if (assign(seats[index][seat], seen)) {
+                    seats[index][seat] = id;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    let covered = 0;
+    for (const id of options.keys()) if (assign(id, new Set())) covered++;
+    return covered;
+}
+
 export function checkAssignments(
     state: PlannerState,
     assignments: Assignment[] = state.assignments,
@@ -357,6 +396,7 @@ export function checkAssignments(
                 employeeId,
             });
     }
+    const staffing = new Map<string, {date: string; group: string; needs: StaffingNeed[]}>();
     for (const rule of state.rules.filter((r) => r.enabled)) {
         for (const period of rulePeriods(rule, state.month)) {
             const matches = visible
@@ -375,12 +415,16 @@ export function checkAssignments(
                             rule.shiftIds.includes(s.id))
                     );
                 });
-            const count =
-                rule.metric === "employees"
-                    ? new Set(matches.map((a) => a.employeeId)).size
-                    : matches.length;
+            const people = new Set(matches.map((a) => a.employeeId));
+            const count = rule.metric === "employees" ? people.size : matches.length;
+            if (rule.staffingGroup !== null && rule.min !== null) {
+                const key = `${period.label}:${rule.staffingGroup}`;
+                const entry = staffing.get(key) ?? { date: period.label, group: rule.staffingGroup, needs: [] };
+                entry.needs.push({ minimum: rule.min, people });
+                staffing.set(key, entry);
+            }
             if (
-                (rule.min !== null && count < rule.min) ||
+                (rule.staffingGroup === null && rule.min !== null && count < rule.min) ||
                 (rule.max !== null && count > rule.max)
             )
                 issues.push({
@@ -400,6 +444,16 @@ export function checkAssignments(
                     ruleId: rule.id,
                 });
         }
+    }
+    for (const {date, group, needs} of staffing.values()) {
+        const required = needs.reduce((sum, need) => sum + need.minimum, 0);
+        const covered = maximumStaffingCoverage(needs);
+        const vacancies = required - covered;
+        if (vacancies > 0) issues.push({
+            severity: "error", date,
+            message: `${date} · Besetzungsgruppe ${group}: ${covered} von ${required} Plätzen besetzt. `
+                + (vacancies === 1 ? "1 Platz fehlt." : `${vacancies} Plätze fehlen.`),
+        });
     }
     return issues;
 }

@@ -74,3 +74,11 @@ Gleich gute Lösungen werden nach möglichst wenigen hinzugefügten und entfernt
 ## Fehler beim Optimieren
 
 Bei nachweisbarer Unterbesetzung zeigt Schichtwerk Zeitraum, Regel, Mindestbesetzung, eine Obergrenze der verfügbaren Kandidaten und die minimale Fehlzahl. Gesperrte Einsätze werden benannt, wenn sie nicht zulässig sind oder bereits eine Obergrenze überschreiten. Bei Konflikten zwischen mehreren Regeln wird keine einzelne Ursache geraten. Der Entwurf und seine Sperren bleiben unverändert.
+
+## Getrennte Mindestplätze (Schema 8)
+
+Täglichen Mitarbeitenden-Regeln mit einem Rollen- und Schichtfilter kann unter
+**Regelmatrix** dasselbe Besetzungsgruppen-Kürzel zugewiesen werden. Eine Person
+kann pro Tag und Gruppe nur einen Mindestplatz füllen, etwa bei „2 + 1“.
+Bestehende Regeln ohne Gruppe behalten ihr Verhalten. Details stehen in
+[Planungsregeln](docs/PLANNING_RULES.md#getrennte-mindestplätze-schema-8).

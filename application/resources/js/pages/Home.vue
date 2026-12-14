@@ -1089,6 +1089,26 @@ function addAbsence(): void {
                             }}</label
                         >
                     </div>
+                    <label v-if="(ruleEdit.scope === 'day' && ruleEdit.metric === 'employees') || ruleEdit.staffingGroup !== null">
+                        <span id="staffing-group-label">Besetzungsgruppe (optional)</span>
+                        <input
+                            :value="ruleEdit.staffingGroup ?? ''"
+                            list="staffing-groups"
+                            maxlength="40"
+                            placeholder="z. B. kueche"
+                            aria-labelledby="staffing-group-label"
+                            aria-describedby="staffing-group-help"
+                            @input="ruleEdit.staffingGroup = ($event.target as HTMLInputElement).value.trim().toLowerCase() || null"
+                        />
+                        <datalist id="staffing-groups">
+                            <option v-for="name in [...new Set(state.rules.map(r => r.staffingGroup).filter(name => name !== null))]"
+                                    :key="name" :value="name" />
+                        </datalist>
+                        <small id="staffing-group-help" class="muted">
+                            Gleiches Kürzel: Jede Person füllt pro Tag nur einen Mindestplatz.
+                            Rolle und Schicht auswählen; ein gesetztes Maximum zählt weiterhin alle passenden Personen.
+                        </small>
+                    </label>
                     <div class="button-row">
                         <button
                             class="button primary"

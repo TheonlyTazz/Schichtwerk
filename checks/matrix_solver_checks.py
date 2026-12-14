@@ -48,7 +48,103 @@ def assignment(ident, shift_id="morning", date="2027-02-01", **updates):
     return value
 
 
+def grouped_fixture():
+    value = fixture()
+    value["schemaVersion"] = 8
+    value["settings"].update(targetCalendar="weekdays", targetExcludedDates=["2027-02-07"])
+    value["roles"].extend([{"id": ident, "name": ident, "constraints": constraints()}
+                           for ident in ("close", "trainee")])
+    value["shifts"].extend([
+        {**shift("closing", "12:00", "14:00"), "roleIds": ["close"]},
+        {**shift("admin", "14:00", "15:00"), "allRoles": True, "roleIds": []},
+        {**shift("trainee", "08:00", "10:00"), "roleIds": ["trainee"]},
+    ])
+    value["employees"] = [employee("flex", roleIds=["role", "close"]), employee("open"),
+                          employee("learner", roleIds=["trainee"])]
+    value["rules"] = [
+        rule("open", staffingGroup="kueche", roleIds=["role"], shiftIds=["morning"], min=2, max=None,
+             dates=["2027-02-07"]),
+        rule("close", staffingGroup="kueche", roleIds=["close"], shiftIds=["closing"], min=1, max=None,
+             dates=["2027-02-07"]),
+    ]
+    return value
+
+
 class MatrixChecks(unittest.TestCase):
+    def test_grouped_two_plus_one_needs_three_people_on_sunday(self):
+        value = grouped_fixture()
+        day = "2027-02-07"
+        value["assignments"] = [assignment("trainee-lock", "trainee", day, employeeId="learner"),
+                                assignment("admin-lock", "admin", day, employeeId="flex")]
+        result = solve(value)
+        self.assertEqual(result["status"], "infeasible")
+        self.assertEqual(result["assignments"], [])
+        self.assertIn("höchstens 2 Plätze besetzbar", result["issues"][0]["message"])
+        self.assertEqual(result["issues"][0]["date"], day)
+        double_counted = value["assignments"] + [
+            assignment("open1", "morning", day, employeeId="flex"),
+            assignment("open2", "morning", day, employeeId="open"),
+            assignment("close1", "closing", day, employeeId="flex"),
+        ]
+        self.assertTrue(any("Besetzungsgruppe" in i["message"] for i in validate_result(value, double_counted)))
+        value["employees"].append(employee("third"))
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        produced = result["assignments"]
+        self.assertEqual(len({a["employeeId"] for a in produced if a["shiftId"] in ("morning", "closing")}), 3)
+        self.assertIn(("flex", "closing"), {(a["employeeId"], a["shiftId"]) for a in produced})
+        self.assertIn(("flex", "admin"), {(a["employeeId"], a["shiftId"]) for a in produced})
+        self.assertEqual({a["id"] for a in produced if a["locked"]}, {"trainee-lock", "admin-lock"})
+        self.assertEqual(validate_result(value, produced), [])
+
+    def test_group_scope_and_caps_stay_independent(self):
+        value = grouped_fixture()
+        value["rules"][1]["staffingGroup"] = "other"
+        self.assertEqual(solve(value)["status"], "optimal", "Other groups can reuse a person")
+        value["rules"][1]["staffingGroup"] = None
+        self.assertEqual(solve(value)["status"], "optimal", "Ungrouped rules keep their old semantics")
+        value["rules"][1]["staffingGroup"] = "kueche"
+        value["rules"][1]["enabled"] = False
+        self.assertEqual(solve(value)["status"], "optimal", "Disabled rules reserve no places")
+        value["rules"][0]["max"] = 2
+        value["employees"].append(employee("third"))
+        value["assignments"] = [
+            assignment(e, "morning", "2027-02-07", employeeId=e) for e in ("flex","open","third")
+        ]
+        result = solve(value)
+        self.assertEqual(result["status"], "infeasible")
+        self.assertIn("Durch Sperren festgelegt: 3 Personen", result["issues"][0]["message"])
+
+    def test_group_required_filters_and_bounds(self):
+        for updates in ({"scope":"week"}, {"metric":"assignments"}, {"min":0}, {"min":None, "max":2},
+                        {"min":101}, {"roleIds":[]}, {"shiftIds":[]}, {"staffingGroup":"x\n"}):
+            with self.subTest(updates=updates):
+                value = grouped_fixture()
+                value["rules"][0].update(updates)
+                with self.assertRaisesRegex(ValueError, "Besetzungsgruppe"):
+                    solve(value)
+
+    def test_group_matching_detects_shared_qualification_bottleneck(self):
+        needs = [(1, {"one"}), (1, {"one"}), (1, {"two", "three", "four"})]
+        self.assertEqual(matrix_solver._maximum_coverage(needs), 2)
+        needs = [(2, {"flex", "open", "third"}), (1, {"flex"})]
+        self.assertEqual(matrix_solver._maximum_coverage(needs), 3)
+
+    def test_group_matching_agrees_with_exhaustive_small_graphs(self):
+        from itertools import product
+        people = ("a", "b", "c")
+        for masks in product(range(8), repeat=3):
+            sets = [{e for i, e in enumerate(people) if mask & (1 << i)} for mask in masks]
+            capacities = [1, 2, 1]
+            best = 0
+            for plan in product(range(-1, 3), repeat=len(people)):
+                if any(index != -1 and e not in sets[index] for e, index in zip(people, plan)):
+                    continue
+                if any(plan.count(i) > cap for i, cap in enumerate(capacities)):
+                    continue
+                best = max(best, len(people) - plan.count(-1))
+            self.assertEqual(matrix_solver._maximum_coverage(list(zip(capacities, sets))), best)
+
     def test_contract_calendar_keeps_service_open_and_changes_solver_target(self):
         value = fixture()
         value["schemaVersion"] = 7

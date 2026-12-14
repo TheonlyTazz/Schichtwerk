@@ -376,6 +376,7 @@ export function usePlanner() {
             enabled: true,
             scope: "day",
             metric: "employees",
+            staffingGroup: null,
             min: 1,
             max: null,
             roleIds: [],

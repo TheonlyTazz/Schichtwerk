@@ -142,8 +142,8 @@ def _periods(rule: JsonMap, days: Sequence[str]) -> List[Tuple[str, List[str]]]:
 def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], JsonMap]:
     _exact(state, ('schemaVersion','month','roles','employees','shifts','rules','assignments','settings'), 'planner')
     version = state.get("schemaVersion")
-    if version not in (6, 7):
-        raise MatrixInputError("schemaVersion must be 6 or 7")
+    if type(version) is not int or version not in (6, 7, 8):
+        raise MatrixInputError("schemaVersion must be 6, 7 or 8")
     month = _str(state, "month")
     days = _month_days(month)
     roles = [_map(x, "role") for x in _list(state, "roles")]
@@ -200,7 +200,8 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
         for ident in linked:
             if ident == shift["id"] or ident not in shift_by_id or shift["id"] not in _list(shift_by_id[cast(str,ident)], "companionShiftIds"): raise MatrixInputError("companion shifts must reference each other")
     for r in rules:
-        _exact(r, ("id","name","enabled","scope","metric","min","max","roleIds","shiftIds","weekdays","dates"), "rule")
+        fields = ("id","name","enabled","scope","metric","min","max","roleIds","shiftIds","weekdays","dates")
+        _exact(r, fields + (("staffingGroup",) if version == 8 else ()), "rule")
         _str(r, "name"); _bool(r, "enabled"); _str(r, "scope"); _str(r, "metric")
         if r.get("min") is None and r.get("max") is None: raise MatrixInputError("rule requires min or max")
         for k in ("min", "max"):
@@ -216,6 +217,13 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
             if not isinstance(d, str): raise MatrixInputError("invalid rule dates")
             _date(d)
         if len(set(_list(r, "dates"))) != len(_list(r, "dates")): raise MatrixInputError("duplicate rule dates")
+        group = r.get("staffingGroup")
+        if group is not None and (
+            not isinstance(group, str) or re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", group) is None
+            or r["scope"] != "day" or r["metric"] != "employees" or r["min"] is None
+            or not 1 <= cast(int, r["min"]) <= 100 or not r["roleIds"] or not r["shiftIds"]
+        ):
+            raise MatrixInputError("Besetzungsgruppe erfordert Tagesregel, Personen, Mindestzahl 1–100 und Rollen-/Schichtfilter")
     assignment_ids: Set[str] = set(); assignment_keys: Set[Tuple[str, str, str]] = set()
     for a in assignments:
         _exact(a, ("id","employeeId","shiftId","date","locked"), "assignment")
@@ -225,10 +233,10 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
         assignment_ids.add(cast(str, a["id"])); assignment_keys.add((eid, sid, ad))
         _date(ad)
     fields = ("minRestMinutes", "maxMinutesPerDay", "objective", "maxConsecutiveDays", "preferredDaysPerWeek")
-    if version == 7:
+    if version in (7, 8):
         fields += ("targetCalendar", "targetExcludedDates")
     _exact(settings, fields, "settings")
-    if version == 7:
+    if version in (7, 8):
         if settings["targetCalendar"] not in ("calendarDays", "weekdays"):
             raise MatrixInputError("invalid targetCalendar")
         excluded = _list(settings, "targetExcludedDates")
@@ -273,6 +281,38 @@ def _issue(message: str, **kwargs: str) -> Dict[str, object]:
 def _infeasible(message: str, issues: List[Dict[str, object]]) -> Dict[str, object]:
     return {"status": "infeasible", "message": message, "assignments": [], "issues": issues[:20],
             "workingMinutes": 0}
+
+
+def _maximum_coverage(needs: Sequence[Tuple[int, Set[str]]]) -> int:
+    """Maximum number of required seats fillable by distinct people (capacitated matching)."""
+    options: Dict[str, List[int]] = {}
+    owners: List[List[str]] = [[] for _ in needs]
+    for index, (_, people) in enumerate(needs):
+        for employee in sorted(people):
+            options.setdefault(employee, []).append(index)
+
+    def allocate(employee: str, seen: Set[int]) -> bool:
+        for index in options[employee]:
+            if index in seen:
+                continue
+            seen.add(index)
+            seats = owners[index]
+            if len(seats) < needs[index][0]:
+                seats.append(employee)
+                return True
+            for seat, previous in enumerate(seats):
+                if allocate(previous, seen):
+                    seats[seat] = employee
+                    return True
+        return False
+
+    return sum(allocate(employee, set()) for employee in options)
+
+
+def _group_issue(day: str, group: str, needed: int, possible: int) -> Dict[str, object]:
+    return _issue(f"{day} · Besetzungsgruppe {group}: {needed} verschiedene Personen benötigt, "
+                  f"höchstens {possible} Plätze besetzbar. Fehlzahl: mindestens {needed - possible}.",
+                  date=day)
 
 
 def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict[str, object]:
@@ -337,8 +377,9 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
         if item.minutes <= max_daily and all((item.employee, item.date, sid) in candidate_index for sid in companions):
             can_count.add(i)
     rule_matches: List[List[int]] = []
+    grouped: Dict[Tuple[str, str], List[Tuple[int, int, Set[str]]]] = {}
     coverage_issues: List[Dict[str, object]] = []
-    for r, label, pdates in rule_periods:
+    for ri, (r, label, pdates) in enumerate(rule_periods):
         if time.monotonic() - started >= timeout_seconds:
             raise MatrixInputError("Zeitlimit bei der Prüfung der Besetzungsregeln erreicht")
         rroles, rshifts = set(cast(List[str], r["roleIds"])), set(cast(List[str], r["shiftIds"]))
@@ -358,7 +399,11 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
         if r["scope"] == "day":
             meta["date"] = pdates[0]
         if floor is not None and floor > 0:
-            limit = count(i for i in matching if i in can_count)
+            eligible = [i for i in matching if i in can_count]
+            limit = count(eligible)
+            if r.get("staffingGroup") is not None:
+                key = (pdates[0], cast(str, r["staffingGroup"]))
+                grouped.setdefault(key, []).append((ri, floor, {candidates[i].employee for i in eligible}))
             if limit < floor:
                 coverage_issues.append(_issue(f'{label} · {r["name"]}: mindestens {quantity(floor)} benötigt, '
                                               f'höchstens {quantity(limit)} möglich. Fehlzahl: mindestens {floor - limit}.',
@@ -373,13 +418,40 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
             break
     if coverage_issues:
         return _infeasible("Mindestens eine Besetzungsregel kann nicht erfüllt werden.", coverage_issues)
+    for (date, group), members in grouped.items():
+        if time.monotonic() - started >= timeout_seconds:
+            raise MatrixInputError("Zeitlimit bei der Prüfung der Besetzungsgruppen erreicht")
+        needs = [(floor, eligible) for _, floor, eligible in members]
+        required = sum(floor for floor, _ in needs)
+        possible = _maximum_coverage(needs)
+        if possible < required:
+            coverage_issues.append(_group_issue(date, group, required, possible))
+            if len(coverage_issues) >= 20:
+                break
+    if coverage_issues:
+        return _infeasible("Mindestens eine Besetzungsgruppe kann nicht erfüllt werden.", coverage_issues)
     if not candidates:
         return {"status": "optimal", "message": "Leere Planung: keine Einsätze erforderlich.", "assignments": [], "issues": [], "workingMinutes": 0}
     # assignment variables, then rule employee indicator variables, then target deviation variables
-    var_count = n; rule_y: Dict[Tuple[int, str, str], int] = {}
-    for ri, (r, label, pdates) in enumerate(rule_periods):
+    var_count = n
+    employee_matches: List[Dict[str, List[int]]] = []
+    rule_y: Dict[Tuple[int, str], int] = {}
+    group_y: Dict[Tuple[int, str], int] = {}
+    for ri, (r, _, _) in enumerate(rule_periods):
+        matches: Dict[str, List[int]] = {}
         if r["metric"] == "employees":
-            for eid in emp_map: rule_y[(ri, label, eid)] = var_count; var_count += 1
+            for i in rule_matches[ri]:
+                matches.setdefault(candidates[i].employee, []).append(i)
+            if r.get("staffingGroup") is None or r["max"] is not None:
+                for eid in matches:
+                    rule_y[(ri, eid)] = var_count
+                    var_count += 1
+        employee_matches.append(matches)
+    for members in grouped.values():
+        for ri, _, eligible in members:
+            for eid in sorted(eligible):
+                group_y[(ri, eid)] = var_count
+                var_count += 1
     dev: Dict[str, Tuple[int, int]] = {}
     if settings["objective"] == "targets":
         for e in employees:
@@ -455,13 +527,30 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
         matching = rule_matches[ri]
         lo = cast(Optional[int], r.get("min")); hi = cast(Optional[int], r.get("max"))
         if r["metric"] == "assignments": row({i: 1 for i in matching}, lo=lo if lo is not None else -math.inf, hi=hi if hi is not None else math.inf)
-        else:
-            ys = [v for (ridx, lbl, _), v in rule_y.items() if ridx == ri and lbl == label]
-            for eid, y in ((k[2], v) for k, v in rule_y.items() if k[0] == ri and k[1] == label):
-                em = [i for i in matching if candidates[i].employee == eid]
-                if em: row({i: 1 for i in em} | {y: -len(em)}, hi=0); row({i: 1 for i in em} | {y: -1}, lo=0)
-                else: row({y: 1}, hi=0)
-            row({y: 1 for y in ys}, lo=lo if lo is not None else -math.inf, hi=hi if hi is not None else math.inf)
+        elif r.get("staffingGroup") is None or hi is not None:
+            ys: Dict[int, float] = {}
+            for eid, em in employee_matches[ri].items():
+                y = rule_y[(ri, eid)]
+                ys[y] = 1
+                row({i: 1 for i in em} | {y: -len(em)}, hi=0)
+                row({i: 1 for i in em} | {y: -1}, lo=0)
+            row(ys, lo=lo if r.get("staffingGroup") is None and lo is not None else -math.inf,
+                hi=hi if hi is not None else math.inf)
+    # A grouped minimum uses credits, not headcounts. A credit requires an
+    # actual qualifying assignment; each person has at most one per group/day.
+    for members in grouped.values():
+        credits_by_person: Dict[str, Dict[int, float]] = {}
+        for ri, floor, eligible in members:
+            credits: Dict[int, float] = {}
+            for eid in sorted(eligible):
+                y = group_y[(ri, eid)]
+                credits[y] = 1
+                credits_by_person.setdefault(eid, {})[y] = 1
+                row({y: 1} | {i: -1 for i in employee_matches[ri][eid] if i in can_count}, hi=0)
+            row(credits, lo=floor, hi=floor)
+        for credits in credits_by_person.values():
+            if len(credits) > 1:
+                row(credits, hi=1)
     # locked current-month assignments are fixed, and unknown/ineligible locks fail explicitly
     for i in sorted(locked_indices):
         row({i: 1}, lo=1, hi=1)
@@ -483,6 +572,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
     if time.monotonic() - started > timeout_seconds: raise TimeoutError("solver timeout")
     upper_bounds = np.full(var_count, np.inf); upper_bounds[:n] = 1
     for y in rule_y.values(): upper_bounds[y] = 1
+    for y in group_y.values(): upper_bounds[y] = 1
     for y in day_vars.values(): upper_bounds[y] = 1
     integrality = np.ones(var_count)
     for plus, minus in dev.values(): integrality[plus] = 0; integrality[minus] = 0
@@ -617,13 +707,23 @@ def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[s
         for week_dates in weeks.values():
             if limits["maxDaysPerWeek"] is not None and len(week_dates)>cast(int,limits["maxDaysPerWeek"]): issues.append(_issue("Zu viele Arbeitstage pro Woche",employeeId=employee_id))
             if limits["maxMinutesPerWeek"] is not None and sum(item[3] for date in week_dates for item in by_day[date])>cast(int,limits["maxMinutesPerWeek"]): issues.append(_issue("Wochenhöchstzeit überschritten",employeeId=employee_id))
+    distinct: Dict[Tuple[str, str], List[Tuple[int, Set[str]]]] = {}
     for rule in rules:
         if not rule["enabled"]: continue
         for label, period_dates in _periods(rule, days):
             matches=[item for item in assignments if item["employeeId"] in employee_map and item["shiftId"] in shift_map and item["date"] in period_dates and (not rule["roleIds"] or set(cast(List[str],rule["roleIds"])) & set(cast(List[str],employee_map[cast(str,item["employeeId"])]["roleIds"]))) and (not rule["shiftIds"] or item["shiftId"] in cast(List[str],rule["shiftIds"]))]
-            count=len({item["employeeId"] for item in matches}) if rule["metric"]=="employees" else len(matches)
-            if (rule["min"] is not None and count<cast(int,rule["min"])) or (rule["max"] is not None and count>cast(int,rule["max"])):
+            people = {cast(str, item["employeeId"]) for item in matches}
+            count = len(people) if rule["metric"] == "employees" else len(matches)
+            group = rule.get("staffingGroup")
+            if group is not None:
+                distinct.setdefault((period_dates[0], cast(str, group)), []).append((cast(int, rule["min"]), people))
+            if (group is None and rule["min"] is not None and count < cast(int, rule["min"])) or (rule["max"] is not None and count > cast(int, rule["max"])):
                 issues.append(_issue(f"{rule['name']} ({label}): {count} erfüllt Mengenregel nicht",ruleId=cast(str,rule["id"])))
+    for (date, group), needs in distinct.items():
+        required = sum(limit for limit, _ in needs)
+        covered = _maximum_coverage(needs)
+        if covered < required:
+            issues.append(_group_issue(date, group, required, covered))
     for original in existing:
         if original["locked"] and cast(str,original["date"]).startswith(month+'-'):
             if not any(all(candidate.get(field)==original.get(field) for field in ("id","employeeId","shiftId","date","locked")) for candidate in assignments): issues.append(_issue("Gesperrter Einsatz verändert",employeeId=cast(str,original["employeeId"]),date=cast(str,original["date"])))

@@ -164,7 +164,8 @@ export function validatePlanner(input: unknown): PlannerState {
         root.schemaVersion !== 4 &&
         root.schemaVersion !== 5 &&
         root.schemaVersion !== 6 &&
-        root.schemaVersion !== 7
+        root.schemaVersion !== 7 &&
+        root.schemaVersion !== 8
     )
         throw new Error("Unsupported schemaVersion");
     const roleValues = array(root.roles, "roles");
@@ -330,6 +331,7 @@ export function validatePlanner(input: unknown): PlannerState {
                 "shiftIds",
                 "weekdays",
                 "dates",
+                ...(root.schemaVersion === 8 ? ["staffingGroup"] : []),
             ],
             `rules[${i}]`,
         );
@@ -352,7 +354,18 @@ export function validatePlanner(input: unknown): PlannerState {
             shiftIds.some((id) => !shiftSet.has(id))
         )
             throw new Error("rule references unknown ID");
+        const staffingGroup = root.schemaVersion === 8 && r.staffingGroup !== null
+            ? string(r.staffingGroup, `rules[${i}].staffingGroup`) : null;
+        if (staffingGroup !== null && (
+            staffingGroup.trim() !== staffingGroup || !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(staffingGroup) || scope !== "day"
+            || metric !== "employees" || min === null || min < 1 || min > 100
+            || roleIds.length === 0 || shiftIds.length === 0
+        )) throw new Error(
+            "Besetzungsgruppe: Kürzel mit 1–40 Zeichen (a–z, 0–9, - oder _), Tagesregel, "
+            + "Mitarbeitende, Minimum 1–100 sowie Rollen- und Schichtfilter erforderlich."
+        );
         return {
+            staffingGroup,
             id: string(r.id, `rules[${i}].id`),
             name: string(r.name, `rules[${i}].name`),
             enabled: bool(r.enabled, `rules[${i}].enabled`),
@@ -406,7 +419,7 @@ export function validatePlanner(input: unknown): PlannerState {
                   "objective",
                   "maxConsecutiveDays",
                   ...(Number(root.schemaVersion) >= 6 ? ["preferredDaysPerWeek"] : []),
-                  ...(root.schemaVersion === 7 ? ["targetCalendar", "targetExcludedDates"] : []),
+                  ...(Number(root.schemaVersion) >= 7 ? ["targetCalendar", "targetExcludedDates"] : []),
               ],
         "settings",
     );
@@ -429,10 +442,10 @@ export function validatePlanner(input: unknown): PlannerState {
         (preferredDaysPerWeek < 1 || preferredDaysPerWeek > 7)
     )
         throw new Error("Wochenziel muss zwischen 1 und 7 Tagen liegen");
-    const targetCalendar = root.schemaVersion === 7 ? s.targetCalendar : "calendarDays";
+    const targetCalendar = Number(root.schemaVersion) >= 7 ? s.targetCalendar : "calendarDays";
     if (targetCalendar !== "calendarDays" && targetCalendar !== "weekdays")
         throw new Error("Ungültige Monatssoll-Berechnung");
-    const targetExcludedDates = root.schemaVersion === 7
+    const targetExcludedDates = Number(root.schemaVersion) >= 7
         ? ids(s.targetExcludedDates, "settings.targetExcludedDates")
             .map((date) => isoDate(date, "settings.targetExcludedDates"))
             .sort()
@@ -447,7 +460,7 @@ export function validatePlanner(input: unknown): PlannerState {
     if (maxMinutesPerDay <= 0)
         throw new Error("settings.maxMinutesPerDay must be positive");
     return {
-        schemaVersion: 7,
+        schemaVersion: 8,
         month: month(root.month),
         roles,
         employees,

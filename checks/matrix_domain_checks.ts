@@ -47,7 +47,7 @@ function assignment(shiftId: string, date = '2027-02-01'): Assignment {
     return { id: `${shiftId}-${date}`, employeeId: 'employee-one', shiftId, date, locked: false };
 }
 function rule(metric: 'employees' | 'assignments', min: number, max: number): CoverageRule {
-    return { id: metric, name: metric, enabled: true, scope: 'day', metric, min, max, roleIds: [], shiftIds: [], weekdays: [1, 2, 3, 4, 5, 6, 7], dates: ['2027-02-01'] };
+    return { id: metric, name: metric, enabled: true, scope: 'day', metric, staffingGroup: null, min, max, roleIds: [], shiftIds: [], weekdays: [1, 2, 3, 4, 5, 6, 7], dates: ['2027-02-01'] };
 }
 let state = fixture();
 state.assignments = [assignment('morning'), assignment('afternoon')];
@@ -58,6 +58,29 @@ assert(checkAssignments(state).every(issue => issue.severity !== 'error'), 'Mult
 state.rules[0].min = 2;
 state.rules[0].max = 2;
 assert(checkAssignments(state).some(issue => issue.ruleId === 'employees' && issue.severity === 'error'), 'Distinct headcount minimum must be enforced');
+
+const grouped = fixture();
+const flexible = grouped.employees[0];
+const kitchen = grouped.roles[0].id;
+const early = grouped.shifts[0].id, late = grouped.shifts[1].id;
+grouped.rules = [
+    {...rule("employees", 1, 1), id: "early", max: null, staffingGroup: "kueche", roleIds: [kitchen], shiftIds: [early]},
+    {...rule("employees", 1, 1), id: "late", max: null, staffingGroup: "kueche", roleIds: [kitchen], shiftIds: [late]},
+];
+grouped.assignments = [assignment(early), assignment(late)];
+assert(checkAssignments(validatePlanner(grouped)).some(issue => issue.message.includes("1 von 2 Plätzen")), "One person cannot fill two grouped minima");
+grouped.employees.push({...flexible, id: "another-person"});
+grouped.assignments.push({...assignment(early), id: "distinct-early", employeeId: "another-person"});
+assert(checkAssignments(validatePlanner(grouped)).every(issue => issue.severity !== "error"), "Matching can credit flexible worker to late instead");
+const oldGroupShape = JSON.parse(JSON.stringify(grouped));
+oldGroupShape.schemaVersion = 7;
+oldGroupShape.rules.forEach((value: Record<string, unknown>) => delete value.staffingGroup);
+assert(validatePlanner(oldGroupShape).rules.every(rule => rule.staffingGroup === null), "Schema 7 rules remain independent");
+grouped.rules[0].roleIds = [];
+rejects(() => validatePlanner(grouped), "Grouped rules require explicit eligibility filters");
+grouped.rules[0].roleIds = [kitchen];
+grouped.rules[0].staffingGroup = "kueche\n";
+rejects(() => validatePlanner(grouped), "Invalid group key rejected consistently");
 
 state = fixture();
 state.roles[0].constraints.maxDaysPerWeek = 3;
@@ -108,7 +131,7 @@ delete previous.settings.preferredDaysPerWeek;
 delete previous.settings.targetCalendar;
 delete previous.settings.targetExcludedDates;
 const upgraded = validatePlanner(previous);
-assert(upgraded.schemaVersion === 7 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
+assert(upgraded.schemaVersion === 8 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
 
 const combined = fixture();
 combined.shifts[0].companionShiftIds = ['afternoon'];
@@ -161,7 +184,7 @@ schema6.schemaVersion = 6;
 delete schema6.settings.targetCalendar;
 delete schema6.settings.targetExcludedDates;
 const migrated = validatePlanner(schema6);
-assert(migrated.schemaVersion === 7 && migrated.settings.targetCalendar === "calendarDays" && migrated.settings.targetExcludedDates.length === 0, "Previous planner keeps its calendar-day policy");
+assert(migrated.schemaVersion === 8 && migrated.settings.targetCalendar === "calendarDays" && migrated.settings.targetExcludedDates.length === 0, "Previous planner keeps its calendar-day policy");
 calendarFixture.settings.targetCalendar = "weekdays";
 calendarFixture.settings.targetExcludedDates = ["2027-03-01", "2027-02-01", "2027-02-06"];
 assert(validatePlanner(calendarFixture).settings.targetExcludedDates.join(",") === "2027-02-01,2027-02-06,2027-03-01", "Exclusions sorted and retained across months");
