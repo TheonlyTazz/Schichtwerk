@@ -27,6 +27,8 @@ const {
     setSetting,
     setConsecutiveDays,
     setPreferredDays,
+    setTargetCalendar,
+    setTargetDateExcluded,
     setObjective,
     addAssignment,
     removeAssignment,
@@ -50,6 +52,20 @@ const {
     exportJson,
     importJson,
 } = usePlanner();
+const excludedDate = ref("");
+const excludedThisMonth = computed(() => state.value.settings.targetExcludedDates
+    .filter((date) => date.startsWith(`${state.value.month}-`)));
+const canExcludeDate = computed(() => {
+    const date = excludedDate.value;
+    if (!dateList.value.includes(date) || excludedThisMonth.value.includes(date))
+        return false;
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+    return weekday >= 1 && weekday <= 5;
+});
+function addExcludedDate(): void {
+    if (!canExcludeDate.value) return;
+    if (setTargetDateExcluded(excludedDate.value, true)) excludedDate.value = "";
+}
 const weeklyGoals = computed(() => weeklyWorkdayGoals(state.value));
 const pdfBusy = ref(false);
 async function downloadPdf(): Promise<void> {
@@ -193,6 +209,7 @@ function addAbsence(): void {
                 </div>
                 <AssignmentGrid
                     :month="state.month"
+                    :target-settings="state.settings"
                     :employees="state.employees"
                     :shifts="state.shifts"
                     :dates="dateList"
@@ -275,6 +292,37 @@ function addAbsence(): void {
                                 </option>
                             </select></label
                         >
+                    </div>
+                </div>
+                <div class="settings-card">
+                    <h2>Monatssoll</h2>
+                    <label class="field-label">Berechnungsgrundlage
+                        <select :value="state.settings.targetCalendar" @change="setTargetCalendar">
+                            <option value="calendarDays">Kalendertage (Wochenstunden ÷ 7)</option>
+                            <option value="weekdays">Montag bis Freitag (Wochenstunden ÷ 5)</option>
+                        </select>
+                    </label>
+                    <p class="muted">
+                        Nur das Stundenziel ändert sich. Schichten und Besetzungsregeln
+                        gelten auch an ausgeschlossenen Tagen unverändert.
+                    </p>
+                    <div v-if="state.settings.targetCalendar === 'weekdays'">
+                        <label class="field-label">Datum vom Monatssoll ausschließen
+                            <input type="date" v-model="excludedDate"
+                                :min="dateList[0]" :max="dateList[dateList.length - 1]" />
+                        </label>
+                        <button class="button secondary" type="button"
+                            :disabled="!canExcludeDate"
+                            @click="addExcludedDate">Ausschließen</button>
+                        <p class="muted">Samstage und Sonntage zählen bereits nicht.</p>
+                        <ul v-if="excludedThisMonth.length" class="issue-list">
+                            <li v-for="date in excludedThisMonth" :key="date">
+                                {{ date }}
+                                <button class="button secondary" type="button"
+                                    :aria-label="`Ausschluss für ${date} entfernen`"
+                                    @click="setTargetDateExcluded(date, false)">Entfernen</button>
+                            </li>
+                        </ul>
                     </div>
                 </div>
                 <div class="settings-card">
@@ -378,6 +426,7 @@ function addAbsence(): void {
                                         monthlyTargetMinutes(
                                             employee.weeklyTargetMinutes,
                                             state.month,
+                                            state.settings,
                                         ),
                                     )?.toLocaleString("de-DE", {
                                         maximumFractionDigits: 2,
@@ -414,9 +463,9 @@ function addAbsence(): void {
                 <div v-if="employeeEdit" class="editor-card">
                     <h2>Mitarbeitende Person</h2>
                     <p class="muted">
-                        Vertragsziel in Stunden pro Woche. Monatssoll =
-                        Wochenstunden × Kalendertage ÷ 7, auf ganze Minuten
-                        gerundet. Das ist ein durchschnittliches Wochenziel; die
+                        Vertragsziel in Stunden pro Woche. Das Monatssoll folgt
+                        der gewählten Berechnungsgrundlage und wird auf ganze
+                        Minuten gerundet. Das ist ein durchschnittliches Wochenziel; die
                         einzelnen Wochen dürfen abweichen. Das Ziel wirkt bei
                         „Vertragsziele berücksichtigen“; „Arbeitszeit
                         minimieren“ plant weiterhin nur den Bedarf.
@@ -437,6 +486,7 @@ function addAbsence(): void {
                                 monthlyTargetMinutes(
                                     employeeEdit.weeklyTargetMinutes,
                                     state.month,
+                                    state.settings,
                                 ),
                             )?.toLocaleString("de-DE", {
                                 maximumFractionDigits: 2,

@@ -163,7 +163,8 @@ export function validatePlanner(input: unknown): PlannerState {
         root.schemaVersion !== 3 &&
         root.schemaVersion !== 4 &&
         root.schemaVersion !== 5 &&
-        root.schemaVersion !== 6
+        root.schemaVersion !== 6 &&
+        root.schemaVersion !== 7
     )
         throw new Error("Unsupported schemaVersion");
     const roleValues = array(root.roles, "roles");
@@ -404,7 +405,8 @@ export function validatePlanner(input: unknown): PlannerState {
                   "maxMinutesPerDay",
                   "objective",
                   "maxConsecutiveDays",
-                  ...(root.schemaVersion === 6 ? ["preferredDaysPerWeek"] : []),
+                  ...(Number(root.schemaVersion) >= 6 ? ["preferredDaysPerWeek"] : []),
+                  ...(root.schemaVersion === 7 ? ["targetCalendar", "targetExcludedDates"] : []),
               ],
         "settings",
     );
@@ -416,7 +418,7 @@ export function validatePlanner(input: unknown): PlannerState {
     if (maxConsecutiveDays < 1)
         throw new Error("Maximale Folgetage müssen mindestens 1 sein");
     const preferredDaysPerWeek =
-        root.schemaVersion === 6
+        Number(root.schemaVersion) >= 6
             ? nullableInteger(
                   s.preferredDaysPerWeek,
                   "settings.preferredDaysPerWeek",
@@ -427,6 +429,14 @@ export function validatePlanner(input: unknown): PlannerState {
         (preferredDaysPerWeek < 1 || preferredDaysPerWeek > 7)
     )
         throw new Error("Wochenziel muss zwischen 1 und 7 Tagen liegen");
+    const targetCalendar = root.schemaVersion === 7 ? s.targetCalendar : "calendarDays";
+    if (targetCalendar !== "calendarDays" && targetCalendar !== "weekdays")
+        throw new Error("Ungültige Monatssoll-Berechnung");
+    const targetExcludedDates = root.schemaVersion === 7
+        ? ids(s.targetExcludedDates, "settings.targetExcludedDates")
+            .map((date) => isoDate(date, "settings.targetExcludedDates"))
+            .sort()
+        : [];
     const objective = string(s.objective, "settings.objective");
     if (objective !== "demand" && objective !== "targets")
         throw new Error("invalid objective");
@@ -437,7 +447,7 @@ export function validatePlanner(input: unknown): PlannerState {
     if (maxMinutesPerDay <= 0)
         throw new Error("settings.maxMinutesPerDay must be positive");
     return {
-        schemaVersion: 6,
+        schemaVersion: 7,
         month: month(root.month),
         roles,
         employees,
@@ -446,6 +456,8 @@ export function validatePlanner(input: unknown): PlannerState {
         assignments,
         settings: {
             preferredDaysPerWeek,
+            targetCalendar,
+            targetExcludedDates,
             maxConsecutiveDays,
             minRestMinutes: integer(
                 s.minRestMinutes,

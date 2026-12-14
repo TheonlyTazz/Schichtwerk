@@ -1,4 +1,4 @@
-import type { Assignment, Employee, Shift } from "./types";
+import type { Assignment, Employee, Shift, TargetCalendarSettings } from "./types";
 import { monthlyTargetMinutes } from "./targets";
 import { shiftMinutes } from "./constraints";
 
@@ -12,8 +12,9 @@ export function employeeHourTotals(
     month: string,
     shifts: Shift[],
     assignments: Assignment[],
+    settings?: TargetCalendarSettings,
 ): HourTotals {
-    const target = monthlyTargetMinutes(employee.weeklyTargetMinutes, month);
+    const target = monthlyTargetMinutes(employee.weeklyTargetMinutes, month, settings);
     const planned = assignments
         .filter(
             (item) =>

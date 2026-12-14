@@ -74,6 +74,7 @@ export function buildSchedulePdf(
         const target = monthlyTargetMinutes(
             employee.weeklyTargetMinutes,
             state.month,
+            state.settings,
         );
         labels.forEach((label, index) => {
             const cells: TableCell[] = [

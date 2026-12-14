@@ -46,6 +46,45 @@ def assignment(ident, shift_id="morning", date="2027-02-01", **updates):
 
 
 class MatrixChecks(unittest.TestCase):
+    def test_contract_calendar_keeps_service_open_and_changes_solver_target(self):
+        value = fixture()
+        value["schemaVersion"] = 7
+        value["employees"] = [employee(weeklyTargetMinutes=30)]
+        value["rules"] = [rule()]
+        settings = value["settings"]
+        settings.update(objective="targets", targetCalendar="weekdays",
+                        targetExcludedDates=["2027-02-01", "2027-02-06", "2027-03-01"])
+        self.assertEqual(monthly_target_minutes(30, "2027-02", "weekdays", settings["targetExcludedDates"]), 114)
+        self.assertEqual(monthly_target_minutes(7, "2027-02", "weekdays", settings["targetExcludedDates"]), 27)
+        self.assertEqual(monthly_target_minutes(1500, "2028-02", "weekdays"), 6300)
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual([a["date"] for a in result["assignments"]], ["2027-02-01"])
+
+        # 62-minute shifts straddle the midpoint: target 91 picks one,
+        # whereas the old 96-minute target picks two.
+        value["rules"] = []
+        value["employees"][0]["weeklyTargetMinutes"] = 24
+        value["shifts"] = [shift(end="09:02")]
+        self.assertEqual(solve(value)["workingMinutes"], 62)
+        settings["targetCalendar"] = "calendarDays"
+        self.assertEqual(solve(value)["workingMinutes"], 124)
+
+    def test_contract_calendar_rejects_bad_exclusions_and_unknown_mode(self):
+        value = fixture()
+        value["schemaVersion"] = 7
+        settings = value["settings"]
+        settings.update(targetCalendar="weekdays", targetExcludedDates=["2027-02-01", "2027-02-01"])
+        with self.assertRaises(ValueError):
+            solve(value)
+        settings["targetExcludedDates"] = ["2027-02-29"]
+        with self.assertRaises(ValueError):
+            solve(value)
+        settings["targetExcludedDates"] = []
+        settings["targetCalendar"] = "invalid"
+        with self.assertRaises(ValueError):
+            solve(value)
+
     def test_empty_matrix_has_no_hidden_baseline(self):
         value = fixture()
         value["shifts"] = []

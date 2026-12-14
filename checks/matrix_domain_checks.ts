@@ -104,8 +104,10 @@ previous.employees.forEach(employee => {employee.targetMinutes = employee.weekly
 previous.shifts.forEach(shift => {delete shift.planRow; delete shift.companionShiftIds;});
 delete previous.settings.maxConsecutiveDays;
 delete previous.settings.preferredDaysPerWeek;
+delete previous.settings.targetCalendar;
+delete previous.settings.targetExcludedDates;
 const upgraded = validatePlanner(previous);
-assert(upgraded.schemaVersion === 6 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
+assert(upgraded.schemaVersion === 7 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
 
 const combined = fixture();
 combined.shifts[0].companionShiftIds = ['afternoon'];
@@ -132,6 +134,8 @@ rejects(() => monthlyTargetMinutes(10, '2026-13'), 'Bad month rejected');
 const legacyWeekly = JSON.parse(JSON.stringify(fixture())) as {schemaVersion: number; settings: Record<string, unknown>; employees: Record<string, unknown>[]};
 legacyWeekly.schemaVersion = 4;
 delete legacyWeekly.settings.preferredDaysPerWeek;
+delete legacyWeekly.settings.targetCalendar;
+delete legacyWeekly.settings.targetExcludedDates;
 legacyWeekly.employees[0].targetMinutes = 2310;
 delete legacyWeekly.employees[0].weeklyTargetMinutes;
 assert(validatePlanner(legacyWeekly).employees[0].weeklyTargetMinutes === 2310, 'User confirmed numeric values must survive upgrade unchanged');
@@ -149,3 +153,21 @@ assert(totals.planned===240 && totals.target===2400 && totals.difference===-2160
 totalsState.settings.preferredDaysPerWeek=5;
 const workdays=weeklyWorkdayGoals(totalsState);
 assert(workdays.length===4 && workdays[0].actual===1 && workdays[0].target===5,'Two shifts count as one workday');
+
+const calendarFixture = fixture();
+const schema6 = JSON.parse(JSON.stringify(calendarFixture));
+schema6.schemaVersion = 6;
+delete schema6.settings.targetCalendar;
+delete schema6.settings.targetExcludedDates;
+const migrated = validatePlanner(schema6);
+assert(migrated.schemaVersion === 7 && migrated.settings.targetCalendar === "calendarDays" && migrated.settings.targetExcludedDates.length === 0, "Previous planner keeps its calendar-day policy");
+calendarFixture.settings.targetCalendar = "weekdays";
+calendarFixture.settings.targetExcludedDates = ["2027-03-01", "2027-02-01", "2027-02-06"];
+assert(validatePlanner(calendarFixture).settings.targetExcludedDates.join(",") === "2027-02-01,2027-02-06,2027-03-01", "Exclusions sorted and retained across months");
+assert(monthlyTargetMinutes(1500, "2027-02", calendarFixture.settings) === 5700, "One excluded weekday; weekends and other months ignored");
+assert(monthlyTargetMinutes(7, "2027-02", calendarFixture.settings) === 27, "Rounded half up to whole minutes");
+assert(monthlyTargetMinutes(1500, "2028-02", calendarFixture.settings) === 6300, "Leap month accounts for all extra weekdays");
+calendarFixture.settings.targetExcludedDates.push("2027-02-01");
+rejects(() => validatePlanner(calendarFixture), "Duplicate exclusions rejected");
+calendarFixture.settings.targetExcludedDates = ["2027-02-29"];
+rejects(() => validatePlanner(calendarFixture), "Impossible excluded date rejected");

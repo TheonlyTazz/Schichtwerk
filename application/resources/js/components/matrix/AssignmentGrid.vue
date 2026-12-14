@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { employeeHourTotals } from "../../domain/hourTotals";
-import type { Assignment, Employee, Shift } from "../../domain/types";
+import type { Assignment, Employee, Shift, TargetCalendarSettings } from "../../domain/types";
 import {
     allowedForEmployee,
     companionGroup,
@@ -10,6 +10,7 @@ import {
 
 const props = defineProps<{
     month: string;
+    targetSettings: TargetCalendarSettings;
     employees: Employee[];
     shifts: Shift[];
     dates: string[];
@@ -31,6 +32,7 @@ const rows = computed(() =>
             props.month,
             props.shifts,
             props.assignments,
+            props.targetSettings,
         );
         return labels.map((label, index) => ({
             employee,

@@ -56,7 +56,12 @@ export interface Assignment {
     locked: boolean;
 }
 
-export interface PlannerSettings {
+export interface TargetCalendarSettings {
+    targetCalendar: "calendarDays" | "weekdays";
+    targetExcludedDates: string[];
+}
+
+export interface PlannerSettings extends TargetCalendarSettings {
     preferredDaysPerWeek: number | null;
     maxConsecutiveDays: number;
     minRestMinutes: number;
@@ -65,7 +70,7 @@ export interface PlannerSettings {
 }
 
 export interface PlannerState {
-    schemaVersion: 6;
+    schemaVersion: 7;
     month: string;
     roles: Role[];
     employees: Employee[];

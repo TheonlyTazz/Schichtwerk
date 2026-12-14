@@ -48,3 +48,8 @@ Vorhandene Matrix-Daten der Versionen 2 und 3 werden ausdruecklich nach Schema 4
 Die Eingabe erfolgt als Dezimalstunden pro Woche (`weeklyTargetMinutes` intern in ganzen Minuten). Bestehende Zahlen bleiben auf ausdruecklichen Nutzerwunsch unveraendert: aus 38,5 im bisherigen Monatsfeld werden 38,5 Wochenstunden. Die validierte Uebernahme aus Schema 2/3/4 benennt `targetMinutes` um und behaelt alle anderen Daten bei.
 
 Fuer den Monatsoptimierer wird das weiche Soll aus Wochenminuten mal Kalendertagen geteilt durch sieben abgeleitet und auf ganze Minuten gerundet. Beispiel: 38,5 Std./Woche ergeben im Dezember 2026 170,5 Std. und im Februar 2027 154 Std. Ein Monatswechsel berechnet das Soll neu; der Wochenvertrag bleibt gleich. Dies ist ein durchschnittliches Wochenziel, keine verbindliche gleiche Stundenzahl fuer jede ISO-Woche. Bestehende Wochenhoechstgrenzen bleiben eigenstaendige harte Regeln. Das Ziel wirkt im Modus Vertragsziele; der Modus Bedarf minimiert weiterhin Arbeitszeit ohne Auffuellen auf Vertragsstunden.
+
+
+## Berechnungsgrundlage für das Monatssoll (Schema 7)
+
+Unter **Dienstplan → Monatssoll** ist die bisherige Rechnung mit Kalendertagen (Wochenstunden × Kalendertage ÷ 7) weiterhin Standard, auch bei der Übernahme alter Entwürfe. Alternativ rechnet **Montag bis Freitag** mit Wochenstunden × gezählten Wochentagen ÷ 5. Ausgeschlossene Daten gelten nur für das Monatssoll; sie schränken weder Besetzungsregeln noch Schichtzuweisungen ein. Feiertage werden nicht automatisch abgezogen. Die Ausnahmen bleiben beim Monatswechsel gespeichert; Übersichten, PDF und Optimierer verwenden dieselbe Grundlage. Das Ergebnis wird auf ganze Minuten gerundet.

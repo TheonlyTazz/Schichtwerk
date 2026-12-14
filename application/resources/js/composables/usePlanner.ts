@@ -86,6 +86,21 @@ export function usePlanner() {
                     ? ""
                     : String(state.value.settings.preferredDaysPerWeek);
     }
+    function setTargetCalendar(event: Event): void {
+        if (!(event.target instanceof HTMLSelectElement)) return;
+        const mode = event.target.value;
+        if (mode !== "calendarDays" && mode !== "weekdays") return;
+        if (!commit((draft) => { draft.settings.targetCalendar = mode; }))
+            event.target.value = state.value.settings.targetCalendar;
+    }
+    function setTargetDateExcluded(date: string, excluded: boolean): boolean {
+        return commit((draft) => {
+            const dates = new Set(draft.settings.targetExcludedDates);
+            if (excluded) dates.add(date);
+            else dates.delete(date);
+            draft.settings.targetExcludedDates = [...dates];
+        });
+    }
     function setConsecutiveDays(event: Event): void {
         if (!(event.target instanceof HTMLInputElement))
             throw new Error("Ungültiges Eingabefeld");
@@ -545,6 +560,8 @@ export function usePlanner() {
         setSetting,
         setConsecutiveDays,
         setPreferredDays,
+        setTargetCalendar,
+        setTargetDateExcluded,
         setObjective,
         addAssignment,
         removeAssignment,

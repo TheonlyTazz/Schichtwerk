@@ -18,6 +18,11 @@ const content = JSON.stringify(sampleDocument.content);
 for (const expected of ["Operativ", "Verwaltung", "170,5", "AM•", "EX", "Abw.", "31", "Prüfperson ÄÖÜ"]) {
     if (!content.includes(expected)) throw new Error(`Missing PDF content: ${expected}`);
 }
+state.settings.targetCalendar = "weekdays";
+state.settings.targetExcludedDates = ["2026-12-31"];
+const weekdayPdf = JSON.stringify(buildSchedulePdf(state, new Date("2026-12-14T12:00:00Z")).content);
+if (!weekdayPdf.includes('"169,4"') || !weekdayPdf.includes("AM•"))
+    throw new Error("PDF must use weekday Soll and keep shifts on excluded dates");
 state.employees = Array.from({length: 80}, (_, index) => ({...state.employees[0], id: `synthetic-${index}`, name: `Synthetische Person ${String(index).padStart(3,"0")}`}));
 state.assignments = [];
 export const largeDocument = buildSchedulePdf(state, new Date("2026-12-14T12:00:00Z"));

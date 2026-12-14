@@ -1,7 +1,10 @@
-/** Calendar-day prorating of a weekly contract target, rounded to whole minutes. */
+import type { TargetCalendarSettings } from "./types";
+
+/** Prorate the weekly contract target, rounded to whole minutes. */
 export function monthlyTargetMinutes(
     weeklyMinutes: number | null,
     month: string,
+    settings?: TargetCalendarSettings,
 ): number | null {
     if (weeklyMinutes === null) return null;
     if (!Number.isSafeInteger(weeklyMinutes) || weeklyMinutes < 0)
@@ -11,8 +14,20 @@ export function monthlyTargetMinutes(
     const end = new Date(`${month}-01T00:00:00Z`);
     end.setUTCMonth(end.getUTCMonth() + 1, 0);
     const days = end.getUTCDate();
-    const scaled = weeklyMinutes * days;
-    if (!Number.isSafeInteger(scaled))
+    const useWeekdays = settings?.targetCalendar === "weekdays";
+    let counted = days;
+    if (useWeekdays) {
+        const excluded = new Set(settings.targetExcludedDates);
+        const firstWeekday = new Date(`${month}-01T00:00:00Z`).getUTCDay();
+        counted = 0;
+        for (let day = 1; day <= days; day++) {
+            const weekday = (firstWeekday + day - 1) % 7;
+            const date = `${month}-${String(day).padStart(2, "0")}`;
+            if (weekday !== 0 && weekday !== 6 && !excluded.has(date)) counted++;
+        }
+    }
+    const scaled = weeklyMinutes * counted;
+    if (!Number.isSafeInteger(weeklyMinutes * 31))
         throw new Error("Weekly target exceeds calculation capacity");
-    return Math.round(scaled / 7);
+    return Math.round(scaled / (useWeekdays ? 5 : 7));
 }

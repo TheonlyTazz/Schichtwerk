@@ -141,8 +141,9 @@ def _periods(rule: JsonMap, days: Sequence[str]) -> List[Tuple[str, List[str]]]:
 
 def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], JsonMap]:
     _exact(state, ('schemaVersion','month','roles','employees','shifts','rules','assignments','settings'), 'planner')
-    if state.get("schemaVersion") != 6:
-        raise MatrixInputError("schemaVersion must be 6")
+    version = state.get("schemaVersion")
+    if version not in (6, 7):
+        raise MatrixInputError("schemaVersion must be 6 or 7")
     month = _str(state, "month")
     days = _month_days(month)
     roles = [_map(x, "role") for x in _list(state, "roles")]
@@ -223,7 +224,20 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
         if cast(str, a["id"]) in assignment_ids or (eid, sid, ad) in assignment_keys: raise MatrixInputError("duplicate assignment")
         assignment_ids.add(cast(str, a["id"])); assignment_keys.add((eid, sid, ad))
         _date(ad)
-    _exact(settings, ("minRestMinutes","maxMinutesPerDay","objective","maxConsecutiveDays","preferredDaysPerWeek"), "settings")
+    fields = ("minRestMinutes", "maxMinutesPerDay", "objective", "maxConsecutiveDays", "preferredDaysPerWeek")
+    if version == 7:
+        fields += ("targetCalendar", "targetExcludedDates")
+    _exact(settings, fields, "settings")
+    if version == 7:
+        if settings["targetCalendar"] not in ("calendarDays", "weekdays"):
+            raise MatrixInputError("invalid targetCalendar")
+        excluded = _list(settings, "targetExcludedDates")
+        if any(not isinstance(value, str) for value in excluded) or len(set(excluded)) != len(excluded):
+            raise MatrixInputError("invalid or duplicate targetExcludedDates")
+        for value in excluded:
+            _date(cast(str, value))
+    else:
+        settings = {**settings, "targetCalendar": "calendarDays", "targetExcludedDates": []}
     if settings["preferredDaysPerWeek"] is not None and not 1 <= _int(settings, "preferredDaysPerWeek") <= 7: raise MatrixInputError("preferredDaysPerWeek must be 1 to 7")
     _int(settings, "maxConsecutiveDays");
     if cast(int, settings["maxConsecutiveDays"]) < 1: raise MatrixInputError("maxConsecutiveDays must be positive")
@@ -233,10 +247,15 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
     return month, days, roles, employees, shifts, rules, assignments, settings
 
 
-def monthly_target_minutes(weekly_minutes: int, month: str) -> int:
+def monthly_target_minutes(weekly_minutes: int, month: str, mode: str = "calendarDays", excluded_dates: Iterable[str] = ()) -> int:
     if isinstance(weekly_minutes, bool) or not isinstance(weekly_minutes, int) or weekly_minutes < 0 or weekly_minutes * 31 > 9007199254740991:
         raise MatrixInputError("invalid weekly target")
-    return (weekly_minutes * len(_month_days(month)) + 3) // 7
+    days = _month_days(month)
+    if mode == "weekdays":
+        excluded = set(excluded_dates)
+        counted = sum(1 for date in days if _date(date).weekday() < 5 and date not in excluded)
+        return (weekly_minutes * counted + 2) // 5
+    return (weekly_minutes * len(days) + 3) // 7
 
 
 def _candidate_minutes(s: JsonMap) -> Tuple[int, int, int]:
@@ -392,7 +411,11 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
         row({matches[0]: 1}, lo=1, hi=1)
     # objective and target absolute deviation
     for eid, (p, q) in dev.items():
-        row({i: candidates[i].minutes for i in by_emp.get(eid, [])} | {p: -1, q: 1}, lo=monthly_target_minutes(cast(int, emp_map[eid]["weeklyTargetMinutes"]), month), hi=monthly_target_minutes(cast(int, emp_map[eid]["weeklyTargetMinutes"]), month))
+        target = monthly_target_minutes(
+            cast(int, emp_map[eid]["weeklyTargetMinutes"]), month,
+            cast(str, settings["targetCalendar"]), cast(List[str], settings["targetExcludedDates"]),
+        )
+        row({i: candidates[i].minutes for i in by_emp.get(eid, [])} | {p: -1, q: 1}, lo=target, hi=target)
     for (eid, _, _), (plus, minus, target, week_dates) in day_goals.items():
         coefficients = {day_vars[(eid,date)]: 1 for date in week_dates if (eid,date) in day_vars}
         coefficients[plus] = -1; coefficients[minus] = 1

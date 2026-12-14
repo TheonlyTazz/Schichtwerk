@@ -24,7 +24,7 @@ class MatrixHandler(BaseHTTPRequestHandler):
         if self.path != "/health":
             self.reply(404, {"error": "Nicht gefunden."})
             return
-        self.reply(200, {"status": "ok", "schemaVersion": 6})
+        self.reply(200, {"status": "ok", "schemaVersion": 7})
 
     def do_POST(self) -> None:
         if self.path != "/api/matrix/optimize":

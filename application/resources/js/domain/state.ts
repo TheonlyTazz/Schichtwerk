@@ -11,7 +11,7 @@ const berlinMonth = (): string =>
     }).format(new Date());
 export function createEmptyPlanner(): PlannerState {
     return {
-        schemaVersion: 6,
+        schemaVersion: 7,
         month: berlinMonth(),
         roles: [
             "Betriebsleiter",
@@ -35,6 +35,8 @@ export function createEmptyPlanner(): PlannerState {
         assignments: [],
         settings: {
             preferredDaysPerWeek: null,
+            targetCalendar: "calendarDays",
+            targetExcludedDates: [],
             maxConsecutiveDays: 11,
             minRestMinutes: 660,
             maxMinutesPerDay: 600,
