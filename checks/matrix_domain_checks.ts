@@ -1,3 +1,4 @@
+import { checkOptimizationProtection } from "../application/resources/js/domain/optimizationScope";
 import { optimizationDiagnostics } from "../application/resources/js/domain/optimizationDiagnostics";
 import { assignmentAbsence, isRotationOff } from "../application/resources/js/domain/absences";
 import { employeeHourTotals, openVacationCredits } from "../application/resources/js/domain/hourTotals";
@@ -269,3 +270,15 @@ const pending = openVacationCredits([{...person, active:false}], "2027-02");
 assert(pending.length === 1 && pending[0].dates.join(",") === "2027-02-03",
     "Open review includes inactive staff, and excludes zero credits, explicit days off, and other months");
 assert(openVacationCredits([person], "2027-04").length === 0, "Opening another month does not leak pending dates");
+
+const protectedDay: Assignment = { id: "keep", employeeId: "a", shiftId: "x", date: "2027-02-01", locked: false };
+const lockedDay: Assignment = { ...protectedDay, id: "lock", date: "2027-02-12", locked: true };
+const otherMonth: Assignment = { ...lockedDay, id: "outside", date: "2027-03-01" };
+const scopedPlan = { ...createEmptyPlanner(), month: "2027-02", assignments: [protectedDay, lockedDay, otherMonth] };
+const scopeDate = "2027-02-10";
+assert(checkOptimizationProtection(scopedPlan, [protectedDay, lockedDay], scopeDate) === null, "Fixed prefix and locks are preserved");
+assert(checkOptimizationProtection(scopedPlan, [lockedDay], scopeDate)?.includes("vor dem Stichtag") === true, "Omitted protected assignment is rejected");
+assert(checkOptimizationProtection(scopedPlan, [{ ...protectedDay, locked: true }, lockedDay], scopeDate) !== null, "Earlier unlocked assignment must remain unlocked");
+assert(checkOptimizationProtection(scopedPlan, [protectedDay, { ...lockedDay, date: scopeDate }], scopeDate)?.includes("gesperrten") === true, "In-range locks are still protected");
+assert(checkOptimizationProtection(scopedPlan, [protectedDay, lockedDay, { ...protectedDay, id: "added" }], scopeDate)?.includes("hinzu") === true, "New assignments in earlier empty cells are rejected");
+assert(checkOptimizationProtection(scopedPlan, [lockedDay], null) === null, "Whole-month solve can replace ordinary assignments");

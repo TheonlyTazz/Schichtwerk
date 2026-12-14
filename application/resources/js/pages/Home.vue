@@ -57,6 +57,8 @@ const {
     exportJson,
     importJson,
 } = usePlanner();
+const optimizeFrom = ref("");
+watch(() => state.value.month, () => { optimizeFrom.value = ""; }, { flush: "sync" });
 const excludedDate = ref("");
 const excludedThisMonth = computed(() => state.value.settings.targetExcludedDates
     .filter((date) => date.startsWith(`${state.value.month}-`)));
@@ -245,9 +247,8 @@ function addAbsence(): void {
                         <p class="eyebrow">{{ state.month }}</p>
                         <h1>Dienstplan</h1>
                         <p class="muted">
-                            Die Optimierung verändert freie Einsätze im
-                            sichtbaren Monat. Gesperrte Einsätze und andere
-                            Monate bleiben erhalten.
+                            Optimiere den ganzen Monat oder plane ab einem Stichtag neu.
+                            Gesperrte Einsätze bleiben erhalten.
                         </p>
                     </div>
                     <div class="button-row">
@@ -263,16 +264,29 @@ function addAbsence(): void {
                                     : "PDF exportieren"
                             }}
                         </button>
+                        <label class="optimize-scope">
+                            Planungszeitraum
+                            <select v-model="optimizeFrom" :disabled="optimizing" aria-describedby="optimize-range-help">
+                                <option value="">Ganzer Monat</option>
+                                <option v-for="date in dateList.slice(1)" :key="date" :value="date">
+                                    Ab {{ date.slice(8) }}.{{ date.slice(5, 7) }}.
+                                </option>
+                            </select>
+                        </label>
                         <button
                             class="button primary"
                             type="button"
                             :disabled="optimizing"
-                            @click="optimize"
+                            @click="optimize(optimizeFrom || null)"
                         >
                             {{ optimizing ? "Optimiert …" : "Optimieren" }}
                         </button>
                     </div>
                 </div>
+                <p id="optimize-range-help" class="muted">
+                    Tage vor dem Stichtag bleiben einschließlich leerer Felder unverändert.
+                    Besetzung, Stunden und Ruhezeiten werden weiterhin für den ganzen Monat geprüft.
+                </p>
                 <section v-if="optimizerIssues.length" class="settings-card" aria-live="polite">
                     <h2>Warum kein Plan gefunden wurde</h2>
                     <p class="muted">Der Entwurf und alle Sperren bleiben unverändert.</p>

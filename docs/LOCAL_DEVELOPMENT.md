@@ -32,3 +32,7 @@ Jeder Browser-Ursprung hat einen eigenen Speicher. localhost und 127.0.0.1 teile
 `npm run typecheck`, `npm run build`, PHP-/Python-Syntaxprüfungen und `docker compose config --quiet` sind datenbankfrei. Niemals die aufgelöste Compose-Konfiguration mit Geheimnissen ausgeben. Die fokussierten Prüfungen unter checks/ verwenden synthetische Rollen, Personen und Schichten, ohne Datenbank, Browserprofile oder externe Dienste. Kein php artisan test und keine Datenbanktests.
 
 Der Solver-Endpunkt POST /api/matrix/optimize validiert Eingaben und Ergebnisse. Ungültige Referenzen werden abgewiesen. Fehlende Lösung, Zeitlimit und technische Fehler dürfen den aktuellen Entwurf nicht überschreiben. Der Browser prüft den Kandidaten erneut vor der Übernahme.
+
+### Neuplanung ab Stichtag
+
+Im Dienstplan den „Planungszeitraum“ auf „Ab …“ setzen und auf „Optimieren“ klicken. Frühere Tage im Monat bleiben unverändert, auch wenn dort nichts eingetragen ist. Bereits gesperrte Einsätze bleiben unabhängig vom Zeitraum geschützt. Für Stunden, Besetzung und Ruhezeiten zählen frühere Einsätze weiterhin mit. Liegt ein ungelöster Konflikt vor dem Stichtag, zeigt Schichtwerk ihn an, statt den bisherigen Plan zu überschreiben. Dann kann Tina den früheren Zeitraum gezielt öffnen oder den Entwurf manuell korrigieren.

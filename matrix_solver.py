@@ -354,9 +354,21 @@ def _overlapping_absence(absences: Dict[int, str], day: int, end: int, anchor: O
     return None
 
 
-def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict[str, object]:
+def _fixed_assignments(existing: Sequence[JsonMap], month: str, from_date: Optional[str]):
+    return [a for a in existing
+            if cast(str, a["date"])[:7] == month
+            and (a["locked"] or (from_date is not None and cast(str, a["date"]) < from_date))]
+
+
+def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from_date: Optional[str] = None) -> Dict[str, object]:
     started = time.monotonic()
     month, days, roles, employees, shifts, rules, existing, settings = _prepare(cast(JsonMap, state))
+    if from_date is not None and from_date not in days:
+        raise MatrixInputError("Der Stichtag muss im sichtbaren Monat liegen.")
+    fixed = _fixed_assignments(existing, month, from_date)
+    fixed_keys = {(a["employeeId"], a["date"], a["shiftId"]) for a in fixed}
+    range_hint = (" Prüfe unveränderte Tage vor dem Stichtag oder wähle einen früheren Stichtag."
+                  if from_date is not None else "")
     role_map = {cast(str, r["id"]): _constraints(_map(r["constraints"], "constraints")) for r in roles}
     role_ids_by_emp = {cast(str, e["id"]): set(cast(List[str], _list(e, "roleIds"))) for e in employees}
     shift_map = {cast(str, s["id"]): s for s in shifts}; emp_map = {cast(str, e["id"]): e for e in employees}
@@ -382,6 +394,8 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
             ordinal = day.toordinal()
             if d in cast(List[str], e["unavailableDates"]) or ordinal in typed_by_emp[eid] or _rotation_off(ordinal, anchors[eid]) or day.isoweekday() not in allowed_days: continue
             for s in shifts:
+                if from_date is not None and d < from_date and (eid, d, s["id"]) not in fixed_keys:
+                    continue
                 sroles = set(cast(List[str], s["roleIds"]))
                 if not s["allRoles"] and not (eroles & sroles): continue
                 mins, st, en = _candidate_minutes(s)
@@ -397,10 +411,9 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
     if len(candidates) > 20000:
         raise MatrixInputError("expanded matrix exceeds 20000 assignment variables")
     candidate_index = {(item.employee, item.date, item.shift): i for i, item in enumerate(candidates)}
-    locked = [a for a in existing if a["locked"] and cast(str, a["date"])[:7] == month]
-    locked_indices: Set[int] = set()
+    fixed_indices: Set[int] = set()
     lock_issues: List[Dict[str, object]] = []
-    for assignment in locked:
+    for assignment in fixed:
         eid, date, sid = (cast(str, assignment[k]) for k in ("employeeId", "date", "shiftId"))
         idx = candidate_index.get((eid, date, sid))
         if idx is None:
@@ -408,12 +421,13 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
             _, _, end = _candidate_minutes(shift_map[sid])
             conflict = _overlapping_absence(typed_by_emp[eid], _date(date).toordinal(), end, anchors[eid])
             reason = f"Überschneidung mit {conflict[0]} am {conflict[1]}." if conflict else "Bitte Verfügbarkeit oder Schichtfreigabe prüfen."
-            lock_issues.append(_issue(f"{date}: Gesperrter Einsatz {code} ist nicht zulässig. {reason}",
+            kind = "Gesperrter Einsatz" if assignment["locked"] else "Einsatz vor dem Stichtag"
+            lock_issues.append(_issue(f"{date}: {kind} {code} ist nicht zulässig. {reason}",
                                       employeeId=eid, date=date))
         else:
-            locked_indices.add(idx)
+            fixed_indices.add(idx)
     if lock_issues:
-        return _infeasible("Mindestens ein gesperrter Einsatz ist nicht zulässig.", lock_issues)
+        return _infeasible("Mindestens ein feststehender Einsatz ist nicht zulässig." + range_hint, lock_issues)
     by_date: Dict[str, List[int]] = {}
     can_count: Set[int] = set()
     max_daily = cast(int, settings["maxMinutesPerDay"])
@@ -456,15 +470,15 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
                                               f'höchstens {quantity(limit)} möglich. Fehlzahl: mindestens {floor - limit}.',
                                               **meta))
         if ceiling is not None:
-            forced = count(i for i in matching if i in locked_indices)
+            forced = count(i for i in matching if i in fixed_indices)
             if forced > ceiling:
                 coverage_issues.append(_issue(f'{label} · {r["name"]}: höchstens {quantity(ceiling)} erlaubt. '
-                                              f'Durch Sperren festgelegt: {quantity(forced)}.',
+                                              f'{"Durch Sperren festgelegt" if from_date is None else "Fest eingeplant"}: {quantity(forced)}.',
                                               **meta))
         if len(coverage_issues) >= 20:
             break
     if coverage_issues:
-        return _infeasible("Mindestens eine Besetzungsregel kann nicht erfüllt werden.", coverage_issues)
+        return _infeasible("Mindestens eine Besetzungsregel kann nicht erfüllt werden." + range_hint, coverage_issues)
     for (date, group), members in grouped.items():
         if time.monotonic() - started >= timeout_seconds:
             raise MatrixInputError("Zeitlimit bei der Prüfung der Besetzungsgruppen erreicht")
@@ -476,7 +490,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
             if len(coverage_issues) >= 20:
                 break
     if coverage_issues:
-        return _infeasible("Mindestens eine Besetzungsgruppe kann nicht erfüllt werden.", coverage_issues)
+        return _infeasible("Mindestens eine Besetzungsgruppe kann nicht erfüllt werden." + range_hint, coverage_issues)
     if not candidates:
         return {"status": "optimal", "message": "Leere Planung: keine Einsätze erforderlich.", "assignments": [], "issues": [], "workingMinutes": 0}
     # assignment variables, then rule employee indicator variables, then target deviation variables
@@ -598,8 +612,8 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
         for credits in credits_by_person.values():
             if len(credits) > 1:
                 row(credits, hi=1)
-    # locked current-month assignments are fixed, and unknown/ineligible locks fail explicitly
-    for i in sorted(locked_indices):
+    # Protected assignments are fixed without changing their persisted lock flags.
+    for i in sorted(fixed_indices):
         row({i: 1}, lo=1, hi=1)
     # objective and target absolute deviation
     for eid, (p, q) in dev.items():
@@ -629,7 +643,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
     result = milp(c, integrality=integrality, bounds=Bounds(np.zeros(var_count), upper_bounds), constraints=LinearConstraint(A.tocsr(), np.array(lower), np.array(upper)), options={"time_limit": max(0.1, timeout_seconds - (time.monotonic() - started))})
     if result.x is None:
         if result.status == 2:
-            return _infeasible("Die konfigurierten Regeln und Sperren sind gemeinsam nicht erfüllbar.",
+            return _infeasible("Die konfigurierten Regeln und feststehenden Einsätze sind gemeinsam nicht erfüllbar." + range_hint,
                                [_issue("Die Vorprüfung zeigt keinen eindeutigen Engpass. Prüfe, welche Sperren, "
                                        "Besetzungsregeln oder Arbeitszeitgrenzen zusammenwirken.")])
         raise MatrixInputError("Innerhalb des Zeitlimits wurde keine zulässige Lösung gefunden. Der Entwurf bleibt unverändert.")
@@ -689,12 +703,12 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
             out.append(dict(previous_assignment))
         else:
             out.append({"id": str(uuid.uuid4()), "employeeId": candidate.employee, "shiftId": candidate.shift, "date": candidate.date, "locked": False})
-    issues = validate_result(cast(JsonMap, state), out)
+    issues = validate_result(cast(JsonMap, state), out, from_date=from_date)
     if issues: raise RuntimeError("Solver candidate failed independent hard-constraint validation")
     return {"status": "optimal" if all_optimal else "feasible", "message": "Zulässigen Plan berechnet." if all_optimal else "Zulässigen Plan innerhalb des Zeitlimits gefunden; Optimalität nicht nachgewiesen.", "assignments": out, "issues": [], "workingMinutes": sum(c.minutes for c in chosen)}
 
 
-def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[str, object]]) -> List[Dict[str, object]]:
+def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[str, object]], *, from_date: Optional[str] = None) -> List[Dict[str, object]]:
     """Independent full hard-constraint check; does not reuse MILP rows."""
     month, days, roles, employees, shifts, rules, existing, settings = _prepare(state)
     employee_map = {cast(str, e["id"]): e for e in employees}
@@ -779,9 +793,18 @@ def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[s
         covered = _maximum_coverage(needs)
         if covered < required:
             issues.append(_group_issue(date, group, required, covered))
-    for original in existing:
-        if original["locked"] and cast(str,original["date"]).startswith(month+'-'):
-            if not any(all(candidate.get(field)==original.get(field) for field in ("id","employeeId","shiftId","date","locked")) for candidate in assignments): issues.append(_issue("Gesperrter Einsatz verändert",employeeId=cast(str,original["employeeId"]),date=cast(str,original["date"])))
+    by_id = {a["id"]: a for a in assignments}
+    protected = _fixed_assignments(existing, month, from_date)
+    for original in protected:
+        candidate = by_id.get(original["id"])
+        if candidate is None or any(candidate.get(field) != original[field] for field in ("employeeId", "shiftId", "date", "locked")):
+            label = "Gesperrter Einsatz" if original["locked"] else "Einsatz vor dem Stichtag"
+            issues.append(_issue(f"{label} verändert", employeeId=cast(str, original["employeeId"]), date=cast(str, original["date"])))
+    if from_date is not None:
+        protected_ids = {a["id"] for a in protected}
+        for a in assignments:
+            if cast(str, a["date"]) < from_date and a["id"] not in protected_ids:
+                issues.append(_issue("Neuer Einsatz vor dem Stichtag", employeeId=cast(str, a["employeeId"]), date=cast(str, a["date"])))
     return issues
 
 
@@ -789,6 +812,10 @@ def solve(payload: Mapping[str, object], seconds: float = 25.0) -> Dict[str, obj
     if not isinstance(payload, Mapping):
         raise MatrixInputError("payload must be an object")
     if isinstance(seconds,bool) or not isinstance(seconds,(int,float)) or not math.isfinite(seconds) or not 0<seconds<=60: raise MatrixInputError("Invalid solver deadline")
+    if "plan" in payload:
+        _exact(cast(JsonMap, payload), ("plan", "fromDate"), "optimization request")
+        return optimize(_map(payload["plan"], "planner"), timeout_seconds=seconds,
+                        from_date=_str(cast(JsonMap, payload), "fromDate"))
     return optimize(payload, timeout_seconds=seconds)
 
 

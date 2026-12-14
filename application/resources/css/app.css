@@ -138,6 +138,17 @@ h2 {
     border-color: #e2c5bd;
     color: #a33f2e;
 }
+.optimize-scope {
+    display: grid;
+    gap: 0.25rem;
+    font-size: 0.875rem;
+}
+.optimize-scope select {
+    min-height: 2.25rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.4rem;
+}
+
 .button-row {
     display: flex;
     gap: 8px;

@@ -9,6 +9,7 @@ import { assignmentAbsence } from "../domain/absences";
 import { createEmptyPlanner, loadPlanner, savePlanner } from "../domain/state";
 import { validatePlanner } from "../domain/validation";
 import { optimizationDiagnostics } from "../domain/optimizationDiagnostics";
+import { checkOptimizationProtection } from "../domain/optimizationScope";
 import type {
     CoverageRule,
     Employee,
@@ -430,8 +431,12 @@ export function usePlanner() {
         managementTemplate.value = kind === "management";
         tab.value = "rules";
     }
-    async function optimize(): Promise<void> {
+    async function optimize(fromDate: string | null = null): Promise<void> {
         if (optimizing.value || loadError.value) return;
+        if (fromDate !== null && !dateList.value.includes(fromDate)) {
+            error.value = "Der Stichtag muss im sichtbaren Monat liegen.";
+            return;
+        }
         const draft = state.value;
         const snapshot = clone(draft);
         const fingerprint = JSON.stringify(snapshot);
@@ -443,7 +448,7 @@ export function usePlanner() {
             const response = await fetch("/api/matrix/optimize", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: fingerprint,
+                body: fromDate === null ? fingerprint : JSON.stringify({ plan: snapshot, fromDate }),
             });
             const payload: unknown = await response.json();
             if (typeof payload !== "object" || payload === null)
@@ -487,24 +492,8 @@ export function usePlanner() {
                 throw new Error(
                     "Solverantwort liegt außerhalb des sichtbaren Monats",
                 );
-            const locks = snapshot.assignments.filter(
-                (item) =>
-                    item.locked && item.date.startsWith(`${snapshot.month}-`),
-            );
-            for (const original of locks)
-                if (
-                    !validated.assignments.some(
-                        (item) =>
-                            item.id === original.id &&
-                            item.employeeId === original.employeeId &&
-                            item.shiftId === original.shiftId &&
-                            item.date === original.date &&
-                            item.locked,
-                    )
-                )
-                    throw new Error(
-                        "Solverantwort verändert einen gesperrten Einsatz",
-                    );
+            const protectionIssue = checkOptimizationProtection(snapshot, validated.assignments, fromDate);
+            if (protectionIssue) throw new Error(protectionIssue);
             const candidate = validatePlanner({
                 ...snapshot,
                 assignments: [
@@ -520,10 +509,11 @@ export function usePlanner() {
             if (issue) throw new Error(`Ergebnis abgelehnt: ${issue.message}`);
             savePlanner(candidate);
             state.value = candidate;
-            notice.value =
-                typeof result.message === "string"
-                    ? result.message
-                    : "Optimierter Plan übernommen.";
+            const message = typeof result.message === "string"
+                ? result.message
+                : "Optimierter Plan übernommen.";
+            notice.value = fromDate === null ? message
+                : `${message} Tage vor dem ${fromDate.slice(8)}.${fromDate.slice(5, 7)}. blieben unverändert.`;
         } catch (reason: unknown) {
             error.value =
                 reason instanceof Error

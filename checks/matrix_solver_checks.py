@@ -71,6 +71,70 @@ def grouped_fixture():
 
 
 class MatrixChecks(unittest.TestCase):
+    def test_replan_from_date_preserves_original_id_and_unlocked_flag(self):
+        value = fixture()
+        value["employees"] = [employee()]
+        value["rules"] = [rule(dates=["2027-02-01", "2027-02-03"])]
+        prior = assignment("prior", locked=False)
+        future = assignment("future", date="2027-02-03")
+        outside = assignment("outside", date="2027-03-01")
+        value["assignments"] = [prior, future, outside]
+        original = copy.deepcopy(value)
+        result = solve({"plan": value, "fromDate": "2027-02-03"})
+        self.assertEqual(value, original)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(result["assignments"], [prior, future])
+        self.assertEqual(result["workingMinutes"], 240)
+        self.assertEqual(validate_result(value, result["assignments"], from_date="2027-02-03"), [])
+
+    def test_replan_does_not_fill_closed_coverage_gap(self):
+        value = fixture()
+        value["employees"] = [employee()]
+        value["rules"] = [rule()]
+        result = solve({"plan": value, "fromDate": "2027-02-02"})
+        self.assertEqual(result["status"], "infeasible")
+        self.assertIn("früheren Stichtag", result["message"])
+        self.assertEqual(result["issues"][0]["date"], "2027-02-01")
+        self.assertEqual(solve({"plan": value, "fromDate": "2027-02-01"})["status"], "optimal")
+
+    def test_replan_counts_rest_from_unlocked_protected_shift(self):
+        value = fixture()
+        value["employees"] = [employee(), employee("backup")]
+        value["shifts"].append(shift("late", "20:00", "23:00"))
+        value["rules"] = [rule(dates=["2027-02-02"], shiftIds=["morning"])]
+        late = assignment("prior", "late", locked=False)
+        value["assignments"] = [late]
+        result = solve({"plan": value, "fromDate": "2027-02-02"})
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(result["assignments"][0], late)
+        proposed = [a for a in result["assignments"] if a["date"] == "2027-02-02"]
+        self.assertEqual([a["employeeId"] for a in proposed], ["backup"])
+
+    def test_replan_reports_a_fixed_shift_now_incompatible_with_availability(self):
+        value = fixture()
+        value["employees"] = [employee(unavailableDates=["2027-02-01"])]
+        value["assignments"] = [assignment("prior", locked=False)]
+        result = solve({"plan": value, "fromDate": "2027-02-02"})
+        self.assertEqual(result["status"], "infeasible")
+        self.assertIn("Einsatz vor dem Stichtag", result["issues"][0]["message"])
+
+    def test_replan_independent_validation_rejects_mutation_and_insertion(self):
+        value = fixture()
+        value["employees"] = [employee()]
+        value["assignments"] = [assignment("prior", locked=False)]
+        issues = validate_result(value, [assignment("prior"), assignment("extra", date="2027-02-02")],
+                                 from_date="2027-02-03")
+        self.assertEqual([item["message"] for item in issues],
+                         ["Einsatz vor dem Stichtag verändert", "Neuer Einsatz vor dem Stichtag"])
+
+    def test_replan_rejects_invalid_scope(self):
+        value = fixture()
+        for bad in ("2027-01-31", "2027-03-01", "2027-02-29", "2027-02-2", "", None, 2):
+            with self.subTest(bad=bad), self.assertRaises(matrix_solver.MatrixInputError):
+                solve({"plan": value, "fromDate": bad})
+        with self.assertRaises(matrix_solver.MatrixInputError):
+            solve({"plan": value, "fromDate": "2027-02-02", "silentRelaxation": True})
+
     def test_alternating_weekends_remain_paired_across_a_split_month(self):
         value = fixture()
         value["schemaVersion"] = 10
