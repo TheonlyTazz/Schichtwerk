@@ -1,0 +1,22 @@
+{
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "build": "vue-tsc --noEmit && vite build",
+        "typecheck": "vue-tsc --noEmit",
+        "dev": "vite"
+    },
+    "dependencies": {
+        "@inertiajs/vue3": "^3.0",
+        "pdfmake": "0.2.20",
+        "vue": "^3.5"
+    },
+    "devDependencies": {
+        "@types/pdfmake": "0.2.12",
+        "@vitejs/plugin-vue": "^6.0",
+        "laravel-vite-plugin": "^2.0",
+        "typescript": "^5.9",
+        "vite": "^7.0",
+        "vue-tsc": "^3.0"
+    }
+}

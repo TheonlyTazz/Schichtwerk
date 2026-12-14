@@ -1,0 +1,139 @@
+import { monthlyTargetMinutes } from "../application/resources/js/domain/targets";
+import { createEmptyPlanner, loadPlanner } from '../application/resources/js/domain/state';
+import { validatePlanner } from '../application/resources/js/domain/validation';
+import { companionGroup, planningRows, allowedForEmployee, checkAssignments, effectiveConstraints, rulePeriods, shiftMinutes } from '../application/resources/js/domain/constraints';
+import type { Assignment, CoverageRule, Employee, PlannerState, Shift } from '../application/resources/js/domain/types';
+
+function assert(condition: boolean, message: string): void {
+    if (!condition) throw new Error(message);
+}
+function rejects(action: () => void, message: string): void {
+    let failed = false;
+    try { action(); } catch { failed = true; }
+    assert(failed, message);
+}
+class SyntheticStorage implements Storage {
+    private entries = new Map<string, string>();
+    get length(): number { return this.entries.size; }
+    clear(): void { this.entries.clear(); }
+    getItem(key: string): string | null { return this.entries.get(key) ?? null; }
+    key(index: number): string | null { return [...this.entries.keys()][index] ?? null; }
+    removeItem(key: string): void { this.entries.delete(key); }
+    setItem(key: string, value: string): void { this.entries.set(key, value); }
+}
+const storage = new SyntheticStorage();
+Object.defineProperty(globalThis, 'localStorage', { value: storage });
+storage.setItem('schichtwerk.v1', '{"syntheticLegacyRoster":true}');
+const empty = loadPlanner();
+assert(empty.employees.length === 0 && empty.assignments.length === 0 && empty.rules.length === 0 && empty.shifts.length === 0, 'Fresh planner must be empty');
+assert(storage.getItem('schichtwerk.v1') === null, 'Obsolete roster key must be removed');
+storage.setItem('schichtwerk.matrix.v2', '{broken');
+rejects(() => loadPlanner(), 'Malformed new data must fail explicitly');
+assert(storage.getItem('schichtwerk.matrix.v2') === '{broken', 'Corrupt data must not be silently overwritten');
+
+function fixture(): PlannerState {
+    const state = createEmptyPlanner();
+    state.month = '2027-02';
+    state.employees = [{ id: 'employee-one', name: 'Synthetic employee', roleIds: [state.roles[0].id, state.roles[1].id], active: true,
+        weeklyTargetMinutes: null, constraints: { maxConsecutiveDays: null, maxDaysPerWeek: null, maxMinutesPerWeek: null, allowedWeekdays: [1, 2, 3, 4, 5, 6, 7] }, unavailableDates: [] }];
+    state.shifts = [{ id: 'morning', code: 'AM', name: 'Morning', start: '08:00', end: '10:00', planRow: 'Operativ', companionShiftIds: [], breakMinutes: 0, allRoles: false, roleIds: [state.roles[0].id] },
+        { id: 'afternoon', code: 'PM', name: 'Afternoon', start: '10:00', end: '12:00', planRow: 'Operativ', companionShiftIds: [], breakMinutes: 0, allRoles: true, roleIds: [] }];
+    return state;
+}
+function assignment(shiftId: string, date = '2027-02-01'): Assignment {
+    return { id: `${shiftId}-${date}`, employeeId: 'employee-one', shiftId, date, locked: false };
+}
+function rule(metric: 'employees' | 'assignments', min: number, max: number): CoverageRule {
+    return { id: metric, name: metric, enabled: true, scope: 'day', metric, min, max, roleIds: [], shiftIds: [], weekdays: [1, 2, 3, 4, 5, 6, 7], dates: ['2027-02-01'] };
+}
+let state = fixture();
+state.assignments = [assignment('morning'), assignment('afternoon')];
+state.rules = [rule('employees', 1, 1), rule('assignments', 2, 2)];
+assert(checkAssignments(validatePlanner(state)).every(issue => issue.severity !== 'error'), 'Two split shifts count as two assignments but one employee');
+state.rules[0].roleIds = [...state.employees[0].roleIds];
+assert(checkAssignments(state).every(issue => issue.severity !== 'error'), 'Multiple qualifying roles must not multiply headcount');
+state.rules[0].min = 2;
+state.rules[0].max = 2;
+assert(checkAssignments(state).some(issue => issue.ruleId === 'employees' && issue.severity === 'error'), 'Distinct headcount minimum must be enforced');
+
+state = fixture();
+state.roles[0].constraints.maxDaysPerWeek = 3;
+state.roles[0].constraints.allowedWeekdays = [1, 2, 3, 4, 5];
+state.roles[1].constraints.maxDaysPerWeek = 5;
+state.roles[1].constraints.allowedWeekdays = [1, 2, 3, 4, 5, 6];
+state.employees[0].constraints.maxDaysPerWeek = 4;
+const effective = effectiveConstraints(state.employees[0], state.roles, state.settings.maxConsecutiveDays);
+assert(effective.maxDaysPerWeek === 3 && effective.allowedWeekdays.length === 5, 'Roles and personal limits must intersect');
+state.assignments = ['01', '02', '03', '04'].map(day => assignment('morning', `2027-02-${day}`));
+assert(checkAssignments(state).some(issue => issue.severity === 'error'), 'Weekly workday cap must count distinct worked days');
+state.roles[0].constraints.allowedWeekdays = [];
+assert(effectiveConstraints(state.employees[0], state.roles, state.settings.maxConsecutiveDays).allowedWeekdays.length === 0, 'Empty weekdays means unavailable');
+
+state = fixture();
+state.shifts[0].breakMinutes = 120;
+rejects(() => validatePlanner(state), 'Break equal to duration must fail');
+state = fixture();
+state.assignments = [assignment('morning'), { ...assignment('morning'), id: 'another-id' }];
+rejects(() => validatePlanner(state), 'Duplicate employee/shift/date must fail');
+state = fixture();
+state.shifts[1].code = 'AM';
+rejects(() => validatePlanner(state), 'Duplicate shift codes must fail');
+state = fixture();
+state.employees[0].roleIds = ['missing'];
+rejects(() => validatePlanner(state), 'Unknown employee role must fail');
+
+const night: Shift = { id: 'night', code: 'N', name: 'Night', start: '22:00', end: '06:00', planRow: 'Nacht', companionShiftIds: [], breakMinutes: 30, allRoles: true, roleIds: [] };
+assert(shiftMinutes(night) === 450, 'Overnight duration must include midnight');
+const employee: Employee = fixture().employees[0];
+assert(allowedForEmployee(night, employee), 'Explicit all-roles shift must be eligible');
+const weekly = { ...rule('assignments', 2, 2), scope: 'week' as const, dates: [] };
+assert(rulePeriods(weekly, '2027-02').length === 4, 'ISO weeks must be grouped consistently');
+console.log('Synthetic matrix domain checks passed: empty state, storage reset, counting, additive limits, references and intervals.');
+
+const globalState = fixture();
+globalState.employees[0].constraints.maxConsecutiveDays = 20;
+globalState.assignments = Array.from({length: 12}, (_, i) => assignment('morning', `2027-02-${String(i+1).padStart(2,'0')}`));
+assert(checkAssignments(globalState).some(issue => issue.severity === 'error'), 'Global eleven-day cap cannot be relaxed');
+globalState.assignments.pop();
+assert(!checkAssignments(globalState).some(issue => issue.severity === 'error'), 'Eleven consecutive days allowed');
+const previous = JSON.parse(JSON.stringify(globalState)) as {schemaVersion: number; settings: Record<string, unknown>; employees: Record<string, unknown>[]; shifts: Record<string, unknown>[]};
+previous.schemaVersion = 2;
+previous.employees.forEach(employee => {employee.targetMinutes = employee.weeklyTargetMinutes; delete employee.weeklyTargetMinutes;});
+previous.shifts.forEach(shift => {delete shift.planRow; delete shift.companionShiftIds;});
+delete previous.settings.maxConsecutiveDays;
+const upgraded = validatePlanner(previous);
+assert(upgraded.schemaVersion === 5 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
+
+const combined = fixture();
+combined.shifts[0].companionShiftIds = ['afternoon'];
+combined.shifts[1].companionShiftIds = ['morning'];
+combined.shifts[1].planRow = 'Verwaltung';
+combined.assignments = [assignment('morning')];
+assert(checkAssignments(combined).some(issue => issue.severity === 'error'), 'Missing companion must be reported');
+combined.assignments.push(assignment('afternoon'));
+assert(!checkAssignments(validatePlanner(combined)).some(issue => issue.severity === 'error'), 'Complete same-person group valid');
+assert(companionGroup('morning', combined.shifts).length === 2, 'Group traversal handles reciprocal links');
+assert(planningRows(combined.employees[0], combined.shifts, combined.assignments).length === 2, 'Person has two distinct planning rows');
+combined.shifts.push({...combined.shifts[1], id: 'third', code: 'THIRD', planRow: 'Weiterer Bereich', companionShiftIds: []});
+assert(planningRows(combined.employees[0], combined.shifts, combined.assignments).length === 3, 'Planning rows are not limited to two');
+combined.shifts[1].companionShiftIds = [];
+rejects(() => validatePlanner(combined), 'Asymmetric companions rejected');
+
+assert(monthlyTargetMinutes(2310, '2027-02') === 9240, '28-day month');
+assert(monthlyTargetMinutes(2310, '2028-02') === 9570, 'Leap February');
+assert(monthlyTargetMinutes(2310, '2027-04') === 9900, '30-day month');
+assert(monthlyTargetMinutes(2310, '2026-12') === 10230, '31-day month');
+assert(monthlyTargetMinutes(null, '2026-12') === null, 'No target remains absent');
+assert(monthlyTargetMinutes(0, '2026-12') === 0, 'Zero target remains zero');
+rejects(() => monthlyTargetMinutes(10, '2026-13'), 'Bad month rejected');
+const legacyWeekly = JSON.parse(JSON.stringify(fixture())) as {schemaVersion: number; employees: Record<string, unknown>[]};
+legacyWeekly.schemaVersion = 4;
+legacyWeekly.employees[0].targetMinutes = 2310;
+delete legacyWeekly.employees[0].weeklyTargetMinutes;
+assert(validatePlanner(legacyWeekly).employees[0].weeklyTargetMinutes === 2310, 'User confirmed numeric values must survive upgrade unchanged');
+
+const permissions = fixture();
+const managementOnly = {...permissions.shifts[0], allRoles: false, roleIds: [permissions.roles[2].id]};
+assert(!allowedForEmployee(managementOnly, permissions.employees[0]), 'Unapproved role cannot work administration');
+permissions.employees[0].roleIds.push(permissions.roles[2].id);
+assert(allowedForEmployee(managementOnly, permissions.employees[0]), 'One matching role is sufficient for a multi-role employee');

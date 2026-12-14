@@ -1,0 +1,59 @@
+# Schichtwerk — Rollen- und Regelmatrix
+
+Ein lokaler Dienstplaner mit frei definierbaren Mitarbeitenden, Rollen, Schichten und verbindlichen Tages-, Wochen- und Monatsregeln. Der Planer startet mit **0 Mitarbeitenden**, ohne Schichten, Dienstplan oder historische Daten.
+
+## Lokal starten
+
+Docker Desktop mit Linux-Containern starten, dann im Projektverzeichnis:
+
+```powershell
+./scripts/setup-local.ps1
+docker compose up --build -d --remove-orphans
+```
+
+[Schichtwerk öffnen](http://localhost:8080). Der frühere Pfad /prototype/ leitet auf die neue Anwendung weiter. Nur der lokale Port 127.0.0.1:8080 wird veröffentlicht.
+
+## Neues Modell
+
+- **Rollen:** z. B. Betriebsleiter, stellvertretende Betriebsleiter, Koch-1, Koch-2 und Beikoch; mit eigenen Arbeitszeit- und Verfügbarkeitsgrenzen.
+- **Mitarbeitende:** eine Person pro Datensatz, eine oder mehrere Rollen, zusätzliche individuelle Grenzen und gesperrte Daten.
+- **Schichten:** Kürzel, Zeiten, Pause und Rollenfreigaben. Mehrere überschneidungsfreie Schichten pro Person und Tag sind möglich.
+- **Regelmatrix:** Mindest-/Höchstzahlen oder exakte Mengen, täglich, je ISO-Woche oder je Monat. Regeln können Personen oder Schichteinsätze zählen und Rollen, Schichten, Wochentage oder einzelne Daten filtern.
+- **Dienstplan:** manuell bearbeiten, Einsätze sperren und mit dem lokalen mathematischen Optimierer planen. Regelverstöße werden angezeigt; Sperren werden nicht automatisch aufgehoben.
+
+Beispiele: täglich genau drei Mitarbeitende; täglich mindestens eine Person einer bestimmten Rolle; mindestens zwei Verwaltungsschichten einer ausgewählten Rolle pro Woche. Mehrere Regeln gelten gleichzeitig. Innerhalb eines Rollen- oder Schichtfilters gilt „eine der ausgewählten“.
+
+Es gibt keine fest eingebaute Küchenbesetzung, keine Sonderbehandlung bestimmter Personen und keine alte Stammbelegschaft. Bestehende alte Browserdaten werden beim ersten Start des neuen Modells entfernt; es gibt keinen automatischen Altimport.
+
+## Architektur und Grenzen
+
+Laravel 13 / PHP 8.4 mit Vue 3, Inertia und strengem TypeScript; privater Python/SciPy-Dienst für Optimierung. Änderungen werden aktuell im Browser gespeichert. JSON-Export/-Import unterstützt ausschließlich das neue Schema. Kein Benutzerkonto, kein Mitarbeiterportal und keine geteilte Datenbank-Persistenz sind implementiert.
+
+Wochenregeln beziehen sich am Monatsrand auf die sichtbaren Tage des Monats. Vollständige monatsübergreifende Arbeitszeit- oder Rechtsprüfung wird nicht zugesichert. Siehe [Regelhandbuch](docs/PLANNING_RULES.md), [Entwicklungsbetrieb](docs/LOCAL_DEVELOPMENT.md) und [Datenvertrag](docs/MATRIX_CONTRACT.md).
+
+PostgreSQL ist als optionales Docker-Profil vorbereitet, wird aber nicht automatisch gestartet. **Keine Datenbankzugriffe, Datenbanktests, Migrationen oder Seeder ohne die dafür geltende ausdrückliche Freigabe. php artisan test ist verboten.** Es laufen keine Migrationen in Startskripten.
+
+## Entwicklungsprüfungen
+
+Frontend: `npm run typecheck` und `npm run build` in application/. Die Prüfungen unter checks/ verwenden ausschließlich synthetische Daten im Speicher. Keine Produktionsdaten und keine Datenbankverbindung verwenden. Änderungen werden lokal in abgeschlossenen Schritten committed; keine Veröffentlichung oder automatische Übertragung an externe KI-Dienste.
+
+Globale Mitarbeiterregeln: maximal 11 Arbeitstage in Folge als editierbare gemeinsame Grenze. Rollen und persönliche Grenzen dürfen diese nur verschärfen. Schema 3 ergänzt diese Einstellung; bestehende Matrix-Daten aus Schema 2 werden validiert und ohne Verlust übernommen. Der Browser-Schlüssel bleibt unverändert. Prüfung am Monatsrand weiterhin auf sichtbare Tage beschränkt.
+
+
+## Planzeilen und Schichtkombinationen (Schema 4)
+
+Jede Schicht hat einen frei benennbaren Bereich (`planRow`). Pro Person entstehen beliebig viele Planzeilen aus ihren rollenberechtigten Schichten, z. B. Verwaltung und Operativ. Die Person bleibt ein Datensatz: Kopfzahlen, Tages-/Wochenstunden, Folgetage, Ruhezeiten und Vertragsziel werden ueber alle Zeilen gemeinsam geprueft. Bestehende Einsaetze bleiben sichtbar, auch wenn ihre Rollenfreigabe spaeter entfaellt.
+
+`companionShiftIds` verknuepft Schichten gegenseitig: beide muessen fuer dieselbe Person am selben Startdatum geplant werden. Verkettete Gruppen mit mehr als zwei Schichten sind moeglich. Der Editor pflegt die Gegenrichtung automatisch. Die manuelle Planung fuegt die gesamte Gruppe hinzu bzw. entfernt sie; jede betroffene Sperre verhindert das Entfernen. Der Optimierer erzwingt die Verknuepfung und alle Rollen-/Zeitregeln gleichzeitig. Unmoegliche Kombinationen werden nicht still aufgeloest. Ein Bereich ist eine Darstellung, keine zusaetzliche Person oder Qualifikation.
+
+Vorhandene Matrix-Daten der Versionen 2 und 3 werden ausdruecklich nach Schema 4 uebernommen: bestehende Schichten erhalten den Bereich Allgemein und keine Verknuepfung. Es werden keine fachlichen Kombinationen aus Kuerzeln geraten. Der Browser-Speicherschluessel bleibt unveraendert. Neue Schichten und Links werden im aktuellen Browser gespeichert; keine Datenbankaenderung.
+
+## Wochenstunden als Vertragsziel (Schema 5)
+
+Die Eingabe erfolgt als Dezimalstunden pro Woche (`weeklyTargetMinutes` intern in ganzen Minuten). Bestehende Zahlen bleiben auf ausdruecklichen Nutzerwunsch unveraendert: aus 38,5 im bisherigen Monatsfeld werden 38,5 Wochenstunden. Die validierte Uebernahme aus Schema 2/3/4 benennt `targetMinutes` um und behaelt alle anderen Daten bei.
+
+Fuer den Monatsoptimierer wird das weiche Soll aus Wochenminuten mal Kalendertagen geteilt durch sieben abgeleitet und auf ganze Minuten gerundet. Beispiel: 38,5 Std./Woche ergeben im Dezember 2026 170,5 Std. und im Februar 2027 154 Std. Ein Monatswechsel berechnet das Soll neu; der Wochenvertrag bleibt gleich. Dies ist ein durchschnittliches Wochenziel, keine verbindliche gleiche Stundenzahl fuer jede ISO-Woche. Bestehende Wochenhoechstgrenzen bleiben eigenstaendige harte Regeln. Das Ziel wirkt im Modus Vertragsziele; der Modus Bedarf minimiert weiterhin Arbeitszeit ohne Auffuellen auf Vertragsstunden.
+
+## PDF export
+
+Dienstplan > PDF exportieren downloads the visible month as an A4 landscape PDF. All employee planning rows, monthly targets/totals, locks, unavailable dates, a shift legend and conflict notes are included. Date headers repeat on additional pages. Generation and bundled fonts run locally in the browser; no employee data is sent to an external PDF service. This exports the saved planner state, not unfinished editor fields.

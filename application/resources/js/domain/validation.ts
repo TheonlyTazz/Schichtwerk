@@ -1,0 +1,441 @@
+import { monthlyTargetMinutes } from "./targets";
+import type {
+    Assignment,
+    CoverageRule,
+    Employee,
+    EmployeeConstraints,
+    PlannerState,
+    Role,
+    Shift,
+} from "./types";
+
+const keys = (value: object): string[] => Object.keys(value).sort();
+const exact = (value: unknown, expected: string[], label: string): void => {
+    if (
+        typeof value !== "object" ||
+        value === null ||
+        keys(value).join("|") !== [...expected].sort().join("|")
+    ) {
+        throw new Error(`${label} has an invalid shape`);
+    }
+};
+const record = (value: unknown, label: string): Record<string, unknown> => {
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+        throw new Error(`${label} must be an object`);
+    return value as Record<string, unknown>;
+};
+const string = (value: unknown, label: string): string => {
+    if (typeof value !== "string" || value.length === 0)
+        throw new Error(`${label} must be a non-empty string`);
+    return value;
+};
+const bool = (value: unknown, label: string): boolean => {
+    if (typeof value !== "boolean") throw new Error(`${label} must be boolean`);
+    return value;
+};
+const integer = (value: unknown, label: string, nonnegative = true): number => {
+    if (
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        !Number.isSafeInteger(value) ||
+        (nonnegative && value < 0)
+    )
+        throw new Error(`${label} must be a finite integer`);
+    return value;
+};
+const nullableInteger = (value: unknown, label: string): number | null =>
+    value === null ? null : integer(value, label);
+const array = (value: unknown, label: string): unknown[] => {
+    if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
+    return value;
+};
+const ids = (value: unknown, label: string, allowEmpty = true): string[] => {
+    const result = array(value, label).map((v, i) =>
+        string(v, `${label}[${i}]`),
+    );
+    if (!allowEmpty && result.length === 0)
+        throw new Error(`${label} must not be empty`);
+    if (new Set(result).size !== result.length)
+        throw new Error(`${label} contains duplicates`);
+    return result;
+};
+const weekdays = (
+    value: unknown,
+    label: string,
+    allowEmpty = true,
+): number[] => {
+    const result = array(value, label).map((v, i) =>
+        integer(v, `${label}[${i}]`),
+    );
+    if (!allowEmpty && result.length === 0)
+        throw new Error(`${label} must not be empty`);
+    if (
+        result.some((v) => v < 1 || v > 7) ||
+        new Set(result).size !== result.length
+    )
+        throw new Error(`${label} must contain unique ISO weekdays 1..7`);
+    return result;
+};
+const isoDate = (value: unknown, label: string): string => {
+    const s = string(value, label);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s))
+        throw new Error(`${label} must be ISO date`);
+    const d = new Date(`${s}T00:00:00Z`);
+    if (
+        Number.isNaN(d.getTime()) ||
+        d.getUTCFullYear() < 1 ||
+        d.toISOString().slice(0, 10) !== s
+    )
+        throw new Error(`${label} is invalid`);
+    return s;
+};
+const month = (value: unknown): string => {
+    const s = string(value, "month");
+    if (!/^\d{4}-\d{2}$/.test(s)) throw new Error("month must be YYYY-MM");
+    const d = new Date(`${s}-01T00:00:00Z`);
+    if (
+        Number.isNaN(d.getTime()) ||
+        d.getUTCFullYear() < 1 ||
+        d.toISOString().slice(0, 7) !== s
+    )
+        throw new Error("month is invalid");
+    return s;
+};
+const constraints = (value: unknown, label: string): EmployeeConstraints => {
+    const r = record(value, label);
+    exact(
+        r,
+        [
+            "maxConsecutiveDays",
+            "maxDaysPerWeek",
+            "maxMinutesPerWeek",
+            "allowedWeekdays",
+        ],
+        label,
+    );
+    return {
+        maxConsecutiveDays: nullableInteger(
+            r.maxConsecutiveDays,
+            `${label}.maxConsecutiveDays`,
+        ),
+        maxDaysPerWeek: nullableInteger(
+            r.maxDaysPerWeek,
+            `${label}.maxDaysPerWeek`,
+        ),
+        maxMinutesPerWeek: nullableInteger(
+            r.maxMinutesPerWeek,
+            `${label}.maxMinutesPerWeek`,
+        ),
+        allowedWeekdays: weekdays(
+            r.allowedWeekdays,
+            `${label}.allowedWeekdays`,
+        ),
+    };
+};
+const uniqueEntities = (items: unknown[], label: string): void => {
+    const seen = new Set<string>();
+    items.forEach((v, i) => {
+        const id = record(v, `${label}[${i}]`).id;
+        if (typeof id !== "string" || seen.has(id))
+            throw new Error(`${label} IDs must be unique non-empty strings`);
+        seen.add(id);
+    });
+};
+
+export function validatePlanner(input: unknown): PlannerState {
+    const root = record(input, "planner");
+    exact(
+        root,
+        [
+            "schemaVersion",
+            "month",
+            "roles",
+            "employees",
+            "shifts",
+            "rules",
+            "assignments",
+            "settings",
+        ],
+        "planner",
+    );
+    if (
+        root.schemaVersion !== 2 &&
+        root.schemaVersion !== 3 &&
+        root.schemaVersion !== 4 &&
+        root.schemaVersion !== 5
+    )
+        throw new Error("Unsupported schemaVersion");
+    const roleValues = array(root.roles, "roles");
+    const employeeValues = array(root.employees, "employees");
+    const shiftValues = array(root.shifts, "shifts");
+    const ruleValues = array(root.rules, "rules");
+    const assignmentValues = array(root.assignments, "assignments");
+    uniqueEntities(roleValues, "roles");
+    uniqueEntities(employeeValues, "employees");
+    uniqueEntities(shiftValues, "shifts");
+    uniqueEntities(ruleValues, "rules");
+    uniqueEntities(assignmentValues, "assignments");
+    const roles: Role[] = roleValues.map((v, i) => {
+        const r = record(v, `roles[${i}]`);
+        exact(r, ["id", "name", "constraints"], `roles[${i}]`);
+        return {
+            id: string(r.id, `roles[${i}].id`),
+            name: string(r.name, `roles[${i}].name`),
+            constraints: constraints(r.constraints, `roles[${i}].constraints`),
+        };
+    });
+    const roleSet = new Set(roles.map((r) => r.id));
+    const employees: Employee[] = employeeValues.map((v, i) => {
+        const r = record(v, `employees[${i}]`);
+        exact(
+            r,
+            [
+                "id",
+                "name",
+                "roleIds",
+                "active",
+                root.schemaVersion === 5
+                    ? "weeklyTargetMinutes"
+                    : "targetMinutes",
+                "constraints",
+                "unavailableDates",
+            ],
+            `employees[${i}]`,
+        );
+        const roleIds = ids(r.roleIds, `employees[${i}].roleIds`, false);
+        if (roleIds.some((id) => !roleSet.has(id)))
+            throw new Error(`employees[${i}] references unknown role`);
+        const dates = array(
+            r.unavailableDates,
+            `employees[${i}].unavailableDates`,
+        ).map((d, j) => isoDate(d, `employees[${i}].unavailableDates[${j}]`));
+        if (new Set(dates).size !== dates.length)
+            throw new Error("duplicate unavailable date");
+        const weeklyTargetMinutes = nullableInteger(
+            root.schemaVersion === 5 ? r.weeklyTargetMinutes : r.targetMinutes,
+            `employees[${i}].weeklyTargetMinutes`,
+        );
+        monthlyTargetMinutes(weeklyTargetMinutes, month(root.month));
+        return {
+            id: string(r.id, `employees[${i}].id`),
+            name: string(r.name, `employees[${i}].name`),
+            roleIds,
+            active: bool(r.active, `employees[${i}].active`),
+            weeklyTargetMinutes,
+            constraints: constraints(
+                r.constraints,
+                `employees[${i}].constraints`,
+            ),
+            unavailableDates: dates,
+        };
+    });
+    const shifts: Shift[] = shiftValues.map((v, i) => {
+        const r = record(v, `shifts[${i}]`);
+        exact(
+            r,
+            [
+                "id",
+                "code",
+                "name",
+                "start",
+                "end",
+                "breakMinutes",
+                "allRoles",
+                "roleIds",
+                ...(root.schemaVersion === 4 || root.schemaVersion === 5
+                    ? ["planRow", "companionShiftIds"]
+                    : []),
+            ],
+            `shifts[${i}]`,
+        );
+        const allRoles = bool(r.allRoles, `shifts[${i}].allRoles`);
+        const roleIds = ids(r.roleIds, `shifts[${i}].roleIds`, allRoles);
+        if (roleIds.some((id) => !roleSet.has(id)))
+            throw new Error("shift references unknown role");
+        const start = string(r.start, `shifts[${i}].start`),
+            end = string(r.end, `shifts[${i}].end`);
+        if (
+            !/^([01]\d|2[0-3]):[0-5]\d$/.test(start) ||
+            !/^([01]\d|2[0-3]):[0-5]\d$/.test(end) ||
+            start === end
+        )
+            throw new Error(`shifts[${i}] has invalid time range`);
+        const startMinutes =
+                Number(start.slice(0, 2)) * 60 + Number(start.slice(3)),
+            endMinutes = Number(end.slice(0, 2)) * 60 + Number(end.slice(3));
+        const elapsed =
+            endMinutes < startMinutes
+                ? endMinutes + 1440 - startMinutes
+                : endMinutes - startMinutes;
+        const breakMinutes = integer(
+            r.breakMinutes,
+            `shifts[${i}].breakMinutes`,
+        );
+        if (breakMinutes >= elapsed)
+            throw new Error(`shifts[${i}] net duration must be positive`);
+        return {
+            id: string(r.id, `shifts[${i}].id`),
+            code: string(r.code, `shifts[${i}].code`),
+            name: string(r.name, `shifts[${i}].name`),
+            start,
+            end,
+            planRow:
+                root.schemaVersion === 4 || root.schemaVersion === 5
+                    ? string(r.planRow, `shifts[${i}].planRow`).trim()
+                    : "Allgemein",
+            companionShiftIds:
+                root.schemaVersion === 4 || root.schemaVersion === 5
+                    ? ids(r.companionShiftIds, `shifts[${i}].companionShiftIds`)
+                    : [],
+            breakMinutes,
+            allRoles,
+            roleIds,
+        };
+    });
+    if (new Set(shifts.map((s) => s.code)).size !== shifts.length)
+        throw new Error("shift codes must be unique");
+    const employeeSet = new Set(employees.map((e) => e.id));
+    const shiftSet = new Set(shifts.map((s) => s.id));
+    for (const shift of shifts) {
+        if (!shift.planRow) throw new Error("Planzeile darf nicht leer sein");
+        for (const id of shift.companionShiftIds) {
+            const other = shifts.find((item) => item.id === id);
+            if (
+                !other ||
+                id === shift.id ||
+                !other.companionShiftIds.includes(shift.id)
+            )
+                throw new Error(
+                    "Schichtkombination muss bekannte, unterschiedliche Schichten gegenseitig verbinden",
+                );
+        }
+    }
+    const rules: CoverageRule[] = ruleValues.map((v, i) => {
+        const r = record(v, `rules[${i}]`);
+        exact(
+            r,
+            [
+                "id",
+                "name",
+                "enabled",
+                "scope",
+                "metric",
+                "min",
+                "max",
+                "roleIds",
+                "shiftIds",
+                "weekdays",
+                "dates",
+            ],
+            `rules[${i}]`,
+        );
+        const min = nullableInteger(r.min, `rules[${i}].min`),
+            max = nullableInteger(r.max, `rules[${i}].max`);
+        if (min === null && max === null)
+            throw new Error("rule needs min or max");
+        if (min !== null && max !== null && min > max)
+            throw new Error("rule min exceeds max");
+        const scope = string(r.scope, `rules[${i}].scope`);
+        if (!["day", "week", "month"].includes(scope))
+            throw new Error("invalid rule scope");
+        const metric = string(r.metric, `rules[${i}].metric`);
+        if (!["employees", "assignments"].includes(metric))
+            throw new Error("invalid rule metric");
+        const roleIds = ids(r.roleIds, `rules[${i}].roleIds`),
+            shiftIds = ids(r.shiftIds, `rules[${i}].shiftIds`);
+        if (
+            roleIds.some((id) => !roleSet.has(id)) ||
+            shiftIds.some((id) => !shiftSet.has(id))
+        )
+            throw new Error("rule references unknown ID");
+        return {
+            id: string(r.id, `rules[${i}].id`),
+            name: string(r.name, `rules[${i}].name`),
+            enabled: bool(r.enabled, `rules[${i}].enabled`),
+            scope: scope as CoverageRule["scope"],
+            metric: metric as CoverageRule["metric"],
+            min,
+            max,
+            roleIds,
+            shiftIds,
+            weekdays: weekdays(r.weekdays, `rules[${i}].weekdays`, false),
+            dates: array(r.dates, `rules[${i}].dates`).map((d, j) =>
+                isoDate(d, `rules[${i}].dates[${j}]`),
+            ),
+        };
+    });
+    for (const rule of rules)
+        if (new Set(rule.dates).size !== rule.dates.length)
+            throw new Error("duplicate rule date");
+    const assignments: Assignment[] = assignmentValues.map((v, i) => {
+        const r = record(v, `assignments[${i}]`);
+        exact(
+            r,
+            ["id", "employeeId", "shiftId", "date", "locked"],
+            `assignments[${i}]`,
+        );
+        const employeeId = string(r.employeeId, "employeeId"),
+            shiftId = string(r.shiftId, "shiftId");
+        if (!employeeSet.has(employeeId) || !shiftSet.has(shiftId))
+            throw new Error("assignment references unknown entity");
+        return {
+            id: string(r.id, `assignments[${i}].id`),
+            employeeId,
+            shiftId,
+            date: isoDate(r.date, `assignments[${i}].date`),
+            locked: bool(r.locked, `assignments[${i}].locked`),
+        };
+    });
+    const assignmentKeys = assignments.map((a) =>
+        JSON.stringify([a.employeeId, a.shiftId, a.date]),
+    );
+    if (new Set(assignmentKeys).size !== assignmentKeys.length)
+        throw new Error("duplicate employee/shift/date assignment");
+    const s = record(root.settings, "settings");
+    exact(
+        s,
+        root.schemaVersion === 2
+            ? ["minRestMinutes", "maxMinutesPerDay", "objective"]
+            : [
+                  "minRestMinutes",
+                  "maxMinutesPerDay",
+                  "objective",
+                  "maxConsecutiveDays",
+              ],
+        "settings",
+    );
+    // Explicit schema 2 to 3 upgrade: preserve all data and add the shared limit.
+    const maxConsecutiveDays =
+        root.schemaVersion === 2
+            ? 11
+            : integer(s.maxConsecutiveDays, "settings.maxConsecutiveDays");
+    if (maxConsecutiveDays < 1)
+        throw new Error("Maximale Folgetage müssen mindestens 1 sein");
+    const objective = string(s.objective, "settings.objective");
+    if (objective !== "demand" && objective !== "targets")
+        throw new Error("invalid objective");
+    const maxMinutesPerDay = integer(
+        s.maxMinutesPerDay,
+        "settings.maxMinutesPerDay",
+    );
+    if (maxMinutesPerDay <= 0)
+        throw new Error("settings.maxMinutesPerDay must be positive");
+    return {
+        schemaVersion: 5,
+        month: month(root.month),
+        roles,
+        employees,
+        shifts,
+        rules,
+        assignments,
+        settings: {
+            maxConsecutiveDays,
+            minRestMinutes: integer(
+                s.minRestMinutes,
+                "settings.minRestMinutes",
+            ),
+            maxMinutesPerDay,
+            objective: objective as "demand" | "targets",
+        },
+    };
+}

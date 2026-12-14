@@ -1,0 +1,496 @@
+"""Generic role/rule matrix optimizer (SciPy MILP, no application-specific defaults)."""
+from __future__ import annotations
+
+import calendar
+import datetime as dt
+import math
+import re
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, cast
+
+import numpy as np
+from scipy.optimize import Bounds, LinearConstraint, milp
+from scipy.sparse import lil_matrix
+
+JsonMap = Mapping[str, object]
+
+
+class MatrixInputError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Candidate:
+    employee: str
+    shift: str
+    date: str
+    minutes: int
+    start: int
+    end: int
+
+
+def _map(x: object, label: str) -> JsonMap:
+    if not isinstance(x, Mapping):
+        raise MatrixInputError(f"{label} must be an object")
+    return cast(JsonMap, x)
+
+
+def _exact(value: JsonMap, fields: Sequence[str], label: str) -> None:
+    if set(value) != set(fields):
+        raise MatrixInputError(f"{label} has missing or unknown fields")
+
+
+def _str(m: JsonMap, k: str) -> str:
+    v = m.get(k)
+    if not isinstance(v, str) or not v:
+        raise MatrixInputError(f"{k} must be a non-empty string")
+    return v
+
+
+def _int(m: JsonMap, k: str, *, nonnegative: bool = True) -> int:
+    v = m.get(k)
+    if isinstance(v, bool) or not isinstance(v, int) or abs(v)>9007199254740991 or (nonnegative and v < 0):
+        raise MatrixInputError(f"{k} must be an integer")
+    return v
+
+
+def _bool(m: JsonMap, k: str) -> bool:
+    v = m.get(k)
+    if not isinstance(v, bool):
+        raise MatrixInputError(f"{k} must be boolean")
+    return v
+
+
+def _list(m: JsonMap, k: str) -> List[object]:
+    v = m.get(k)
+    if not isinstance(v, list):
+        raise MatrixInputError(f"{k} must be an array")
+    return v
+
+
+def _date(s: str) -> dt.date:
+    if not isinstance(s, str) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", s) is None:
+        raise MatrixInputError(f"invalid date: {s}")
+    try:
+        return dt.date.fromisoformat(s)
+    except ValueError as exc:
+        raise MatrixInputError(f"invalid date: {s}") from exc
+
+
+def _month_days(month: str) -> List[str]:
+    if re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month) is None or int(month[:4]) < 1:
+        raise MatrixInputError("month must be YYYY-MM")
+    try:
+        y, m = (int(x) for x in month.split("-"))
+        n = calendar.monthrange(y, m)[1]
+    except (ValueError, IndexError) as exc:
+        raise MatrixInputError("month must be YYYY-MM") from exc
+    return [f"{y:04d}-{m:02d}-{d:02d}" for d in range(1, n + 1)]
+
+
+def _constraints(m: JsonMap) -> Dict[str, object]:
+    required = ("maxConsecutiveDays", "maxDaysPerWeek", "maxMinutesPerWeek", "allowedWeekdays")
+    _exact(m, required, "constraints")
+    if any(k not in m for k in required):
+        raise MatrixInputError("constraints has missing fields")
+    out: Dict[str, object] = {}
+    for k in ("maxConsecutiveDays", "maxDaysPerWeek", "maxMinutesPerWeek"):
+        v = m.get(k)
+        if v is not None:
+            if isinstance(v, bool) or not isinstance(v, int) or not 0<=v<=9007199254740991:
+                raise MatrixInputError(f"{k} must be null or a nonnegative integer")
+        out[k] = v
+    days = _list(m, "allowedWeekdays")
+    if any(isinstance(v, bool) or not isinstance(v, int) or v < 1 or v > 7 for v in days) or len(set(days)) != len(days):
+        raise MatrixInputError("allowedWeekdays must contain ISO weekdays 1..7")
+    out["allowedWeekdays"] = set(cast(List[int], days))
+    return out
+
+
+def _time_minutes(s: str) -> int:
+    if not isinstance(s, str) or re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]",s) is None:
+        raise MatrixInputError("shift time must be HH:MM")
+    try:
+        h, m = int(s[:2]), int(s[3:])
+    except ValueError as exc:
+        raise MatrixInputError("shift time must be HH:MM") from exc
+    if not (0 <= h < 24 and 0 <= m < 60):
+        raise MatrixInputError("shift time out of range")
+    return h * 60 + m
+
+
+def _periods(rule: JsonMap, days: Sequence[str]) -> List[Tuple[str, List[str]]]:
+    weekdays = cast(List[int], _list(rule, "weekdays"))
+    dates = cast(List[str], _list(rule, "dates"))
+    selected = [d for d in days if _date(d).isoweekday() in weekdays and (not dates or d in dates)]
+    scope = _str(rule, "scope")
+    if scope == "day":
+        return [(d, [d]) for d in selected]
+    if scope == "month":
+        return [(days[0][:7], selected)] if selected else []
+    if scope != "week":
+        raise MatrixInputError("scope must be day, week, or month")
+    grouped: Dict[Tuple[int, int], List[str]] = {}
+    for d in selected:
+        x = _date(d).isocalendar()
+        grouped.setdefault((x.year, x.week), []).append(d)
+    return [(f"{y}-W{w:02d}", xs) for (y, w), xs in sorted(grouped.items())]
+
+
+def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], JsonMap]:
+    _exact(state, ('schemaVersion','month','roles','employees','shifts','rules','assignments','settings'), 'planner')
+    if state.get("schemaVersion") != 5:
+        raise MatrixInputError("schemaVersion must be 5")
+    month = _str(state, "month")
+    days = _month_days(month)
+    roles = [_map(x, "role") for x in _list(state, "roles")]
+    employees = [_map(x, "employee") for x in _list(state, "employees")]
+    shifts = [_map(x, "shift") for x in _list(state, "shifts")]
+    rules = [_map(x, "rule") for x in _list(state, "rules")]
+    assignments = [_map(x, "assignment") for x in _list(state, "assignments")]
+    settings = _map(state.get("settings"), "settings")
+    ids: Set[str] = set()
+    for group, name in ((roles, "role"), (employees, "employee"), (shifts, "shift"), (rules, "rule")):
+        ids = set()
+        for item in group:
+            ident = _str(item, "id")
+            if ident in ids: raise MatrixInputError(f"duplicate id: {ident}")
+            ids.add(ident)
+    for e in employees:
+        _exact(e, ("id","name","roleIds","active","weeklyTargetMinutes","constraints","unavailableDates"), "employee")
+        _str(e, "name"); _bool(e, "active"); _constraints(_map(e.get("constraints"), "constraints"))
+        er = _list(e, "roleIds")
+        if not er or any(not isinstance(x, str) or not x for x in er) or len(set(er)) != len(er): raise MatrixInputError("invalid employee roleIds")
+        if e.get("weeklyTargetMinutes") is not None:
+            monthly_target_minutes(_int(e, "weeklyTargetMinutes"), month)
+        unavailable = _list(e, "unavailableDates")
+        if any(not isinstance(x, str) for x in unavailable) or len(set(unavailable)) != len(unavailable): raise MatrixInputError("duplicate unavailableDates")
+        for d in _list(e, "unavailableDates"):
+            if not isinstance(d, str): raise MatrixInputError("unavailableDates must contain dates")
+            _date(d)
+    role_ids = {cast(str, r["id"]) for r in roles}
+    emp_ids = {cast(str, e["id"]) for e in employees}
+    for r in roles:
+        _exact(r, ("id","name","constraints"), "role")
+        _str(r, "name")
+        _constraints(_map(r.get("constraints"), "constraints"))
+    for e in employees:
+        if any(cast(str, x) not in role_ids for x in _list(e, "roleIds")): raise MatrixInputError("employee references unknown role")
+    shift_ids: Set[str] = set(); shift_codes: Set[str] = set()
+    for s in shifts:
+        _exact(s, ("id","code","name","start","end","breakMinutes","allRoles","roleIds","planRow","companionShiftIds"), "shift")
+        sid = _str(s, "id"); shift_ids.add(sid); code = _str(s, "code")
+        if code in shift_codes: raise MatrixInputError("duplicate shift code")
+        shift_codes.add(code); _str(s, "name"); start = _time_minutes(_str(s, "start")); end = _time_minutes(_str(s, "end"));
+        if start == end: raise MatrixInputError("shift start and end cannot be equal")
+        break_minutes = _int(s, "breakMinutes")
+        if break_minutes >= (end if end > start else end + 1440) - start: raise MatrixInputError("shift break must be shorter than elapsed duration")
+        _str(s, "planRow")
+        _bool(s, "allRoles")
+        rs = _list(s, "roleIds")
+        if any(not isinstance(x, str) or x not in role_ids for x in rs) or len(set(rs)) != len(rs): raise MatrixInputError("invalid shift roleIds")
+        if not s["allRoles"] and not rs: raise MatrixInputError("invalid shift roleIds")
+    shift_by_id = {cast(str, item["id"]): item for item in shifts}
+    for shift in shifts:
+        linked = _list(shift, "companionShiftIds")
+        if any(not isinstance(ident, str) for ident in linked) or len(set(linked)) != len(linked): raise MatrixInputError("invalid companion shifts")
+        for ident in linked:
+            if ident == shift["id"] or ident not in shift_by_id or shift["id"] not in _list(shift_by_id[cast(str,ident)], "companionShiftIds"): raise MatrixInputError("companion shifts must reference each other")
+    for r in rules:
+        _exact(r, ("id","name","enabled","scope","metric","min","max","roleIds","shiftIds","weekdays","dates"), "rule")
+        _str(r, "name"); _bool(r, "enabled"); _str(r, "scope"); _str(r, "metric")
+        if r.get("min") is None and r.get("max") is None: raise MatrixInputError("rule requires min or max")
+        for k in ("min", "max"):
+            if r.get(k) is not None: _int(r, k)
+        if r.get("min") is not None and r.get("max") is not None and cast(int, r["min"]) > cast(int, r["max"]): raise MatrixInputError("rule min exceeds max")
+        if r.get("metric") not in ("employees", "assignments") or r.get("scope") not in ("day", "week", "month"): raise MatrixInputError("invalid rule metric or scope")
+        for k, valid in (("roleIds", role_ids), ("shiftIds", shift_ids)):
+            vals = _list(r, k)
+            if any(not isinstance(x, str) or x not in valid for x in vals) or len(set(vals)) != len(vals): raise MatrixInputError(f"invalid rule {k}")
+        ws = _list(r, "weekdays")
+        if not ws or any(isinstance(x, bool) or not isinstance(x, int) or x < 1 or x > 7 for x in ws) or len(set(ws)) != len(ws): raise MatrixInputError("invalid rule weekdays")
+        for d in _list(r, "dates"):
+            if not isinstance(d, str): raise MatrixInputError("invalid rule dates")
+            _date(d)
+        if len(set(_list(r, "dates"))) != len(_list(r, "dates")): raise MatrixInputError("duplicate rule dates")
+    assignment_ids: Set[str] = set(); assignment_keys: Set[Tuple[str, str, str]] = set()
+    for a in assignments:
+        _exact(a, ("id","employeeId","shiftId","date","locked"), "assignment")
+        _str(a, "id"); eid = _str(a, "employeeId"); sid = _str(a, "shiftId"); ad = _str(a, "date"); _bool(a, "locked")
+        if eid not in emp_ids or sid not in shift_ids: raise MatrixInputError("assignment references unknown id")
+        if cast(str, a["id"]) in assignment_ids or (eid, sid, ad) in assignment_keys: raise MatrixInputError("duplicate assignment")
+        assignment_ids.add(cast(str, a["id"])); assignment_keys.add((eid, sid, ad))
+        _date(ad)
+    _exact(settings, ("minRestMinutes","maxMinutesPerDay","objective","maxConsecutiveDays"), "settings")
+    _int(settings, "maxConsecutiveDays");
+    if cast(int, settings["maxConsecutiveDays"]) < 1: raise MatrixInputError("maxConsecutiveDays must be positive")
+    _int(settings, "minRestMinutes"); _int(settings, "maxMinutesPerDay");
+    if cast(int, settings["maxMinutesPerDay"]) <= 0: raise MatrixInputError("maxMinutesPerDay must be positive")
+    if settings.get("objective") not in ("demand", "targets"): raise MatrixInputError("invalid objective")
+    return month, days, roles, employees, shifts, rules, assignments, settings
+
+
+def monthly_target_minutes(weekly_minutes: int, month: str) -> int:
+    if isinstance(weekly_minutes, bool) or not isinstance(weekly_minutes, int) or weekly_minutes < 0 or weekly_minutes * 31 > 9007199254740991:
+        raise MatrixInputError("invalid weekly target")
+    return (weekly_minutes * len(_month_days(month)) + 3) // 7
+
+
+def _candidate_minutes(s: JsonMap) -> Tuple[int, int, int]:
+    start, end = _time_minutes(cast(str, s["start"])), _time_minutes(cast(str, s["end"]))
+    raw_end = end if end > start else end + 1440
+    minutes = raw_end - start - cast(int, s["breakMinutes"])
+    if minutes <= 0: raise MatrixInputError(f"shift {s['id']} has non-positive net duration")
+    return minutes, start, raw_end
+
+
+def _issue(message: str, **kwargs: str) -> Dict[str, object]:
+    out: Dict[str, object] = {"severity": "error", "message": message}; out.update(kwargs); return out
+
+
+def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict[str, object]:
+    started = time.monotonic()
+    month, days, roles, employees, shifts, rules, existing, settings = _prepare(cast(JsonMap, state))
+    role_map = {cast(str, r["id"]): _constraints(_map(r["constraints"], "constraints")) for r in roles}
+    role_ids_by_emp = {cast(str, e["id"]): set(cast(List[str], _list(e, "roleIds"))) for e in employees}
+    shift_map = {cast(str, s["id"]): s for s in shifts}; emp_map = {cast(str, e["id"]): e for e in employees}
+    effective_limits: Dict[str, Dict[str, Optional[int]]] = {}
+    for e in employees:
+        eid = cast(str, e["id"]); ec = _constraints(_map(e["constraints"], "constraints")); limits: Dict[str, Optional[int]] = {}
+        for key in ("maxConsecutiveDays", "maxDaysPerWeek", "maxMinutesPerWeek"):
+            vals = [cast(Optional[int], ec[key])] + [cast(Optional[int], role_map[rid][key]) for rid in role_ids_by_emp[eid]]
+            nonnull = [v for v in vals if v is not None]; limits[key] = min(nonnull) if nonnull else None
+        limits["maxConsecutiveDays"] = min(cast(int, settings["maxConsecutiveDays"]), limits["maxConsecutiveDays"]) if limits["maxConsecutiveDays"] is not None else cast(int, settings["maxConsecutiveDays"])
+        effective_limits[eid] = limits
+    candidates: List[Candidate] = []
+    for e in employees:
+        eid = cast(str, e["id"])
+        if not e["active"]: continue
+        ec = _constraints(_map(e["constraints"], "constraints")); eroles = role_ids_by_emp[eid]
+        allowed_days = set(cast(Set[int], ec["allowedWeekdays"]))
+        for rid in eroles: allowed_days &= cast(Set[int], role_map[rid]["allowedWeekdays"])
+        for d in days:
+            if d in cast(List[str], e["unavailableDates"]) or _date(d).isoweekday() not in allowed_days: continue
+            for s in shifts:
+                sroles = set(cast(List[str], s["roleIds"]))
+                if not s["allRoles"] and not (eroles & sroles): continue
+                mins, st, en = _candidate_minutes(s); candidates.append(Candidate(eid, cast(str, s["id"]), d, mins, st, en))
+    if len(candidates) > 500000: raise MatrixInputError("matrix exceeds solver capacity")
+    n = len(candidates); rule_periods: List[Tuple[JsonMap, str, List[str]]] = []
+    for r in rules:
+        if r["enabled"]:
+            for label, pdates in _periods(r, days): rule_periods.append((r, label, pdates))
+    if len(employees) > 100 or len(shifts) > 50 or len(rules) > 250:
+        raise MatrixInputError("matrix exceeds capacity (100 employees, 50 shifts, 250 rules)")
+    if len(candidates) > 20000:
+        raise MatrixInputError("expanded matrix exceeds 20000 assignment variables")
+    if not candidates:
+        for locked_assignment in existing:
+            if locked_assignment["locked"] and cast(str, locked_assignment["date"])[:7] == month:
+                return {"status": "infeasible", "message": "locked assignment is ineligible", "assignments": [], "issues": [_issue("locked assignment is ineligible", employeeId=cast(str, locked_assignment["employeeId"]), date=cast(str, locked_assignment["date"]))], "workingMinutes": 0}
+        unmet = [r for r, _, _ in rule_periods if cast(Optional[int], r.get("min")) is not None and cast(int, r["min"]) > 0]
+        if unmet:
+            return {"status": "infeasible", "message": "Positive Besetzungsregeln sind ohne geeignete Mitarbeitende und Schichten nicht erfüllbar.", "assignments": [], "issues": [_issue("Positive Besetzungsregeln sind ohne geeignete Mitarbeitende und Schichten nicht erfüllbar.", ruleId=cast(str, r["id"])) for r in unmet], "workingMinutes": 0}
+        return {"status": "optimal", "message": "Leere Planung: keine Einsätze erforderlich.", "assignments": [], "issues": [], "workingMinutes": 0}
+    # assignment variables, then rule employee indicator variables, then target deviation variables
+    var_count = n; rule_y: Dict[Tuple[int, str, str], int] = {}
+    for ri, (r, label, pdates) in enumerate(rule_periods):
+        if r["metric"] == "employees":
+            for eid in emp_map: rule_y[(ri, label, eid)] = var_count; var_count += 1
+    dev: Dict[str, Tuple[int, int]] = {}
+    if settings["objective"] == "targets":
+        for e in employees:
+            if e.get("weeklyTargetMinutes") is not None: dev[cast(str, e["id"])] = (var_count, var_count + 1); var_count += 2
+    by_emp_day: Dict[Tuple[str, str], List[int]] = {}; by_emp_week: Dict[Tuple[str, int, int], List[int]] = {}; by_emp: Dict[str, List[int]] = {}
+    for i, cnd in enumerate(candidates):
+        by_emp_day.setdefault((cnd.employee, cnd.date), []).append(i); x = _date(cnd.date).isocalendar(); by_emp_week.setdefault((cnd.employee, x.year, x.week), []).append(i); by_emp.setdefault(cnd.employee, []).append(i)
+    # Binary worked-day indicators permit multiple non-overlapping shifts per day.
+    day_vars: Dict[Tuple[str, str], int] = {}
+    for cnd in candidates:
+        key = (cnd.employee, cnd.date)
+        if key not in day_vars:
+            day_vars[key] = var_count; var_count += 1
+    if var_count > 50000: raise MatrixInputError("expanded matrix exceeds 50000 variables")
+    A = lil_matrix((0, var_count), dtype=float); lower: List[float] = []; upper: List[float] = []
+    def row(coeff: Mapping[int, float], lo: float = -math.inf, hi: float = math.inf) -> None:
+        nonlocal A
+        old = A.shape[0]
+        if old >= 100000: raise MatrixInputError("expanded matrix exceeds 100000 constraints")
+        if old % 256 == 0 and time.monotonic()-started >= timeout_seconds: raise MatrixInputError("Zeitlimit beim Erstellen des Modells erreicht")
+        A.resize((old + 1, var_count))
+        for j, v in coeff.items(): A[old, j] = v
+        lower.append(lo); upper.append(hi)
+    candidate_index = {(item.employee, item.date, item.shift): i for i, item in enumerate(candidates)}
+    for i, item in enumerate(candidates):
+        for companion_id in cast(List[str], shift_map[item.shift]["companionShiftIds"]):
+            other = candidate_index.get((item.employee, item.date, companion_id))
+            if other is None: row({i: 1}, hi=0)
+            else: row({i: 1, other: -1}, hi=0)
+    # daily limits, weekly caps and pairwise non-overlap/rest
+    for key, inds in by_emp_day.items():
+        day = day_vars[key]
+        coeff = {i: 1 for i in inds}; coeff[day] = -len(inds); row(coeff, hi=0)
+        row({i: 1 for i in inds} | {day: -1}, lo=0)
+        for i in inds: row({i: 1, day: -1}, hi=0)
+        row({i: candidates[i].minutes for i in inds}, hi=cast(int, settings["maxMinutesPerDay"]))
+    for key, inds in by_emp_week.items():
+        eid = key[0]; lim = effective_limits[eid]["maxMinutesPerWeek"]
+        if lim is not None: row({i: candidates[i].minutes for i in inds}, hi=lim)
+        days_used = sorted({_date(candidates[i].date) for i in inds})
+        dl = effective_limits[eid]["maxDaysPerWeek"]
+        if dl is not None:
+            row({day_vars[(eid, d)]: 1 for d in {candidates[i].date for i in inds}}, hi=dl)
+    # pairwise overlap/rest across all dates (including overnight end)
+    rest = cast(int, settings["minRestMinutes"])
+    for emp_candidates in by_emp.values():
+        for pos, i in enumerate(emp_candidates):
+          for j in emp_candidates[pos + 1:]:
+            b = candidates[j]
+            a = candidates[i]
+            da, db = _date(a.date), _date(b.date); sa, sb = da.toordinal() * 1440 + a.start, db.toordinal() * 1440 + b.start
+            ea, eb = da.toordinal() * 1440 + a.end, db.toordinal() * 1440 + b.end
+            if a.date == b.date:
+                if not (ea <= sb or eb <= sa): row({i: 1, j: 1}, hi=1)
+            elif not (ea + rest <= sb or eb + rest <= sa): row({i: 1, j: 1}, hi=1)
+    # consecutive-day caps (enumerated windows)
+    for eid, inds in by_emp.items():
+        cap = effective_limits[eid]["maxConsecutiveDays"]
+        if cap is not None and cap >= 0:
+            for first in range(len(days) - cap):
+                window = set(days[first:first + cap + 1]); row({day_vars[(eid, d)]: 1 for d in window if (eid, d) in day_vars}, hi=cap)
+    # coverage rules
+    for ri, (r, label, pdates) in enumerate(rule_periods):
+        rroles, rshifts = set(cast(List[str], r["roleIds"])), set(cast(List[str], r["shiftIds"]))
+        matching = [i for i, c in enumerate(candidates) if c.date in pdates and (not rroles or role_ids_by_emp[c.employee] & rroles) and (not rshifts or c.shift in rshifts)]
+        lo = cast(Optional[int], r.get("min")); hi = cast(Optional[int], r.get("max"))
+        if r["metric"] == "assignments": row({i: 1 for i in matching}, lo=lo if lo is not None else -math.inf, hi=hi if hi is not None else math.inf)
+        else:
+            ys = [v for (ridx, lbl, _), v in rule_y.items() if ridx == ri and lbl == label]
+            for eid, y in ((k[2], v) for k, v in rule_y.items() if k[0] == ri and k[1] == label):
+                em = [i for i in matching if candidates[i].employee == eid]
+                if em: row({i: 1 for i in em} | {y: -len(em)}, hi=0); row({i: 1 for i in em} | {y: -1}, lo=0)
+                else: row({y: 1}, hi=0)
+            row({y: 1 for y in ys}, lo=lo if lo is not None else -math.inf, hi=hi if hi is not None else math.inf)
+    # locked current-month assignments are fixed, and unknown/ineligible locks fail explicitly
+    locked = [a for a in existing if a["locked"] and cast(str, a["date"])[:7] == month]
+    for a in locked:
+        matches = [i for i, c in enumerate(candidates) if c.employee == a["employeeId"] and c.shift == a["shiftId"] and c.date == a["date"]]
+        if not matches: return {"status": "infeasible", "message": "locked assignment is ineligible", "assignments": [], "issues": [_issue("locked assignment is ineligible", employeeId=cast(str, a["employeeId"]), date=cast(str, a["date"]))], "workingMinutes": 0}
+        row({matches[0]: 1}, lo=1, hi=1)
+    # objective and target absolute deviation
+    for eid, (p, q) in dev.items():
+        row({i: candidates[i].minutes for i in by_emp.get(eid, [])} | {p: -1, q: 1}, lo=monthly_target_minutes(cast(int, emp_map[eid]["weeklyTargetMinutes"]), month), hi=monthly_target_minutes(cast(int, emp_map[eid]["weeklyTargetMinutes"]), month))
+    c = np.zeros(var_count)
+    secondary_scale = 1.0 / (sum(x.minutes for x in candidates) + 1)
+    for i, x in enumerate(candidates): c[i] = x.minutes if settings["objective"] == "demand" else x.minutes * secondary_scale
+    for eid, (p, q) in dev.items(): c[p] = 1.0; c[q] = 1.0
+    if time.monotonic() - started > timeout_seconds: raise TimeoutError("solver timeout")
+    upper_bounds = np.full(var_count, np.inf); upper_bounds[:n] = 1
+    for y in rule_y.values(): upper_bounds[y] = 1
+    for y in day_vars.values(): upper_bounds[y] = 1
+    integrality = np.ones(var_count)
+    for plus, minus in dev.values(): integrality[plus] = 0; integrality[minus] = 0
+    result = milp(c, integrality=integrality, bounds=Bounds(np.zeros(var_count), upper_bounds), constraints=LinearConstraint(A.tocsr(), np.array(lower), np.array(upper)), options={"time_limit": max(0.1, timeout_seconds - (time.monotonic() - started))})
+    if result.x is None:
+        if result.status == 2:
+            return {"status": "infeasible", "message": "Die konfigurierten Regeln und Sperren sind gemeinsam nicht erfüllbar.", "assignments": [], "issues": [_issue("Keine zulässige Kombination für die konfigurierten Regeln gefunden.")], "workingMinutes": 0}
+        raise MatrixInputError("Innerhalb des Zeitlimits wurde keine zulässige Lösung gefunden. Der Entwurf bleibt unverändert.")
+    if not np.all(np.isfinite(result.x)) or np.any(np.abs(result.x[integrality == 1] - np.rint(result.x[integrality == 1])) > 1e-5):
+        raise RuntimeError("Invalid non-integral solver candidate")
+    chosen = [candidates[i] for i in range(n) if result.x[i] > 0.5]
+    out = [{"id": str(uuid.uuid4()), "employeeId": c.employee, "shiftId": c.shift, "date": c.date, "locked": False} for c in chosen]
+    for a in locked:
+        for x in out:
+            if x["employeeId"] == a["employeeId"] and x["shiftId"] == a["shiftId"] and x["date"] == a["date"]: x["id"] = a["id"]; x["locked"] = True
+    issues = validate_result(cast(JsonMap, state), out)
+    if issues: raise RuntimeError("Solver candidate failed independent hard-constraint validation")
+    return {"status": "optimal" if result.status == 0 else "feasible", "message": "Zulässigen Plan berechnet." if result.status == 0 else "Zulässigen Plan innerhalb des Zeitlimits gefunden; Optimalität nicht nachgewiesen.", "assignments": out, "issues": [], "workingMinutes": sum(c.minutes for c in chosen)}
+
+
+def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[str, object]]) -> List[Dict[str, object]]:
+    """Independent full hard-constraint check; does not reuse MILP rows."""
+    month, days, roles, employees, shifts, rules, existing, settings = _prepare(state)
+    employee_map = {cast(str, e["id"]): e for e in employees}
+    shift_map = {cast(str, s["id"]): s for s in shifts}
+    role_map = {cast(str, r["id"]): r for r in roles}
+    seen: Set[Tuple[str, str, str]] = set()
+    ids: Set[str] = set()
+    issues: List[Dict[str, object]] = []
+    intervals: Dict[str, List[Tuple[str, int, int, int]]] = {}
+    for assignment in assignments:
+        eid, sid, date = _str(assignment,"employeeId"), _str(assignment,"shiftId"), _str(assignment,"date")
+        ident = _str(assignment,"id")
+        key = (eid, sid, date)
+        if key in seen or ident in ids: issues.append(_issue("Doppelter Einsatz", date=date))
+        seen.add(key); ids.add(ident)
+        if eid not in employee_map or sid not in shift_map or date not in days:
+            issues.append(_issue("Ungültiger Einsatzbezug oder Zeitraum", date=date)); continue
+        employee = employee_map[eid]; shift = shift_map[sid]
+        constraints = [_constraints(_map(employee["constraints"],"constraints"))] + [_constraints(_map(role_map[rid]["constraints"],"constraints")) for rid in cast(List[str],employee["roleIds"])]
+        if not employee["active"] or date in cast(List[str],employee["unavailableDates"]) or not all(_date(date).isoweekday() in cast(Set[int],c["allowedWeekdays"]) for c in constraints):
+            issues.append(_issue("Verfügbarkeit verletzt",employeeId=eid,date=date))
+        if not shift["allRoles"] and not set(cast(List[str],employee["roleIds"])) & set(cast(List[str],shift["roleIds"])):
+            issues.append(_issue("Rollenfreigabe verletzt",employeeId=eid,date=date))
+        minutes,start,end = _candidate_minutes(shift)
+        absolute = _date(date).toordinal()*1440
+        intervals.setdefault(eid,[]).append((date,absolute+start,absolute+end,minutes))
+    for assignment in assignments:
+        eid, sid, date = _str(assignment,"employeeId"), _str(assignment,"shiftId"), _str(assignment,"date")
+        if sid not in shift_map: continue
+        for companion_id in cast(List[str], shift_map[sid]["companionShiftIds"]):
+            if (eid, companion_id, date) not in seen:
+                issues.append(_issue(f"{shift_map[sid]['code']} muss mit {shift_map[companion_id]['code']} am selben Tag geplant werden", employeeId=eid, date=date))
+    for employee_id, entries in intervals.items():
+        employee=employee_map[employee_id]
+        constraints=[_constraints(_map(employee["constraints"],"constraints"))]+[_constraints(_map(role_map[rid]["constraints"],"constraints")) for rid in cast(List[str],employee["roleIds"])]
+        limits: Dict[str,Optional[int]]={}
+        for field in ("maxConsecutiveDays","maxDaysPerWeek","maxMinutesPerWeek"):
+            values=[cast(int,c[field]) for c in constraints if c[field] is not None]
+            limits[field]=min(values) if values else None
+        limits["maxConsecutiveDays"] = min(cast(int, settings["maxConsecutiveDays"]), limits["maxConsecutiveDays"]) if limits["maxConsecutiveDays"] is not None else cast(int, settings["maxConsecutiveDays"])
+        by_day: Dict[str,List[Tuple[str,int,int,int]]]={}
+        for item in entries: by_day.setdefault(item[0],[]).append(item)
+        ordered=sorted(entries,key=lambda item:item[1])
+        for position, first in enumerate(ordered):
+            for second in ordered[position+1:]:
+                if first[1]<second[2] and second[1]<first[2]: issues.append(_issue("Überschneidende Einsätze",employeeId=employee_id,date=second[0]))
+        for date, items in by_day.items():
+            if sum(item[3] for item in items)>cast(int,settings["maxMinutesPerDay"]): issues.append(_issue("Tageshöchstzeit überschritten",employeeId=employee_id,date=date))
+        working_dates=sorted(by_day)
+        for previous,current in zip(working_dates,working_dates[1:]):
+            if min(item[1] for item in by_day[current])-max(item[2] for item in by_day[previous])<cast(int,settings["minRestMinutes"]): issues.append(_issue("Ruhezeit unterschritten",employeeId=employee_id,date=current))
+        run=0
+        for date in days:
+            run=run+1 if date in by_day else 0
+            if limits["maxConsecutiveDays"] is not None and run>cast(int,limits["maxConsecutiveDays"]): issues.append(_issue("Zu viele Folgetage",employeeId=employee_id,date=date))
+        weeks: Dict[Tuple[int,int],List[str]]={}
+        for date in working_dates:
+            iso=_date(date).isocalendar(); weeks.setdefault((iso.year,iso.week),[]).append(date)
+        for week_dates in weeks.values():
+            if limits["maxDaysPerWeek"] is not None and len(week_dates)>cast(int,limits["maxDaysPerWeek"]): issues.append(_issue("Zu viele Arbeitstage pro Woche",employeeId=employee_id))
+            if limits["maxMinutesPerWeek"] is not None and sum(item[3] for date in week_dates for item in by_day[date])>cast(int,limits["maxMinutesPerWeek"]): issues.append(_issue("Wochenhöchstzeit überschritten",employeeId=employee_id))
+    for rule in rules:
+        if not rule["enabled"]: continue
+        for label, period_dates in _periods(rule, days):
+            matches=[item for item in assignments if item["employeeId"] in employee_map and item["shiftId"] in shift_map and item["date"] in period_dates and (not rule["roleIds"] or set(cast(List[str],rule["roleIds"])) & set(cast(List[str],employee_map[cast(str,item["employeeId"])]["roleIds"]))) and (not rule["shiftIds"] or item["shiftId"] in cast(List[str],rule["shiftIds"]))]
+            count=len({item["employeeId"] for item in matches}) if rule["metric"]=="employees" else len(matches)
+            if (rule["min"] is not None and count<cast(int,rule["min"])) or (rule["max"] is not None and count>cast(int,rule["max"])):
+                issues.append(_issue(f"{rule['name']} ({label}): {count} erfüllt Mengenregel nicht",ruleId=cast(str,rule["id"])))
+    for original in existing:
+        if original["locked"] and cast(str,original["date"]).startswith(month+'-'):
+            if not any(all(candidate.get(field)==original.get(field) for field in ("id","employeeId","shiftId","date","locked")) for candidate in assignments): issues.append(_issue("Gesperrter Einsatz verändert",employeeId=cast(str,original["employeeId"]),date=cast(str,original["date"])))
+    return issues
+
+
+def solve(payload: Mapping[str, object], seconds: float = 25.0) -> Dict[str, object]:
+    if not isinstance(payload, Mapping):
+        raise MatrixInputError("payload must be an object")
+    if isinstance(seconds,bool) or not isinstance(seconds,(int,float)) or not math.isfinite(seconds) or not 0<seconds<=60: raise MatrixInputError("Invalid solver deadline")
+    return optimize(payload, timeout_seconds=seconds)
+
+
+if __name__ == "__main__":
+    import json, sys
+    print(json.dumps(solve(cast(Mapping[str, object], json.load(sys.stdin)))))

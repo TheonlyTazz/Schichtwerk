@@ -1,0 +1,34 @@
+# Lokaler Entwicklungsbetrieb
+
+Der Dienstplaner besteht aus Laravel/Vue, nginx und einem privaten Python-Solver. PostgreSQL ist vorbereitet, bleibt aber hinter dem optionalen Profil database ausgeschaltet. Es werden keine SQL-Abfragen, Migrationen, Seeder oder Datenbanktests ausgeführt.
+
+## Start und Stop
+
+```powershell
+./scripts/setup-local.ps1
+docker compose up --build -d --remove-orphans
+docker compose ps
+```
+
+Aufruf: http://localhost:8080. /prototype/ leitet dorthin um; die alte Anwendung und deren Daten wurden entfernt. setup-local.ps1 erzeugt eine private lokale .env mit Zufallswerten und überschreibt keine bestehende Datei. Keine Geheimnisse in Git oder Build-Kontexte aufnehmen.
+
+```powershell
+docker compose stop
+docker compose up -d
+```
+
+Ein Rebuild ist nach Frontend- oder Solveränderungen erforderlich. Es gibt keine Quellcode-Mounts mit Personaldateien mehr. Der Solver ist schreibgeschützt, läuft ohne Root und hat keinen Datenbankzugang. Nur nginx veröffentlicht einen Loopback-Port. /up prüft Laravel; /health ist nur intern am Solver erreichbar.
+
+`docker compose down` erhält benannte Volumes. Niemals routinemäßig `down -v` verwenden. Das app-storage-Volume enthält Laravel-Sitzungen/Cache, nicht die Planungsdaten. PostgreSQL nicht ohne ausdrückliche Freigabe starten: Schon der erste Start initialisiert seine Datenbankdateien.
+
+## Daten
+
+Der neue Zustand hat schemaVersion 2 und den Browser-Schlüssel schichtwerk.matrix.v2. Er enthält keinerlei alten Dienstplan oder Historie. Der obsolete Schlüssel schichtwerk.v1 wird nach erfolgreichem Speichern des neuen Zustands entfernt. Beschädigte neue Daten werden als Fehler gemeldet und nicht durch leere Standarddaten ersetzt.
+
+Jeder Browser-Ursprung hat einen eigenen Speicher. localhost und 127.0.0.1 teilen ihn nicht. JSON-Export dient der lokalen Sicherung; nur Schema 2 wird importiert. Bei versehentlicher Löschung des Browserprofils gibt es keine zentrale Wiederherstellung. Es werden keine alten Mitarbeiterdaten automatisch importiert.
+
+## Prüfung und Auslieferung
+
+`npm run typecheck`, `npm run build`, PHP-/Python-Syntaxprüfungen und `docker compose config --quiet` sind datenbankfrei. Niemals die aufgelöste Compose-Konfiguration mit Geheimnissen ausgeben. Die fokussierten Prüfungen unter checks/ verwenden synthetische Rollen, Personen und Schichten, ohne Datenbank, Browserprofile oder externe Dienste. Kein php artisan test und keine Datenbanktests.
+
+Der Solver-Endpunkt POST /api/matrix/optimize validiert Eingaben und Ergebnisse. Ungültige Referenzen werden abgewiesen. Fehlende Lösung, Zeitlimit und technische Fehler dürfen den aktuellen Entwurf nicht überschreiben. Der Browser prüft den Kandidaten erneut vor der Übernahme.

@@ -1,0 +1,250 @@
+"""Synthetic, database-free checks for the generic matrix optimizer."""
+import copy
+import unittest
+from matrix_solver import solve, validate_result, monthly_target_minutes
+
+
+def constraints(**updates):
+    value = {"maxConsecutiveDays": None, "maxDaysPerWeek": None,
+             "maxMinutesPerWeek": None, "allowedWeekdays": list(range(1, 8))}
+    value.update(updates)
+    return value
+
+
+def employee(ident="person", **updates):
+    value = {"id": ident, "name": "Synthetic person", "roleIds": ["role"],
+             "active": True, "weeklyTargetMinutes": None, "constraints": constraints(),
+             "unavailableDates": []}
+    value.update(updates)
+    return value
+
+
+def shift(ident="morning", start="08:00", end="10:00"):
+    return {"id": ident, "code": ident, "name": ident, "start": start, "end": end,
+            "planRow": "Operativ", "companionShiftIds": [], "breakMinutes": 0, "allRoles": False, "roleIds": ["role"]}
+
+
+def rule(ident="need", **updates):
+    value = {"id": ident, "name": ident, "enabled": True, "scope": "day",
+             "metric": "employees", "min": 1, "max": 1, "roleIds": [],
+             "shiftIds": [], "weekdays": list(range(1, 8)), "dates": ["2027-02-01"]}
+    value.update(updates)
+    return value
+
+
+def fixture():
+    return {"schemaVersion": 5, "month": "2027-02",
+            "roles": [{"id": "role", "name": "Generic role", "constraints": constraints()}],
+            "employees": [], "shifts": [shift()], "rules": [], "assignments": [],
+            "settings": {"maxConsecutiveDays": 11,"minRestMinutes": 660, "maxMinutesPerDay": 600, "objective": "demand"}}
+
+
+def assignment(ident, shift_id="morning", date="2027-02-01", **updates):
+    value = {"id": ident, "employeeId": "person", "shiftId": shift_id, "date": date, "locked": True}
+    value.update(updates)
+    return value
+
+
+class MatrixChecks(unittest.TestCase):
+    def test_empty_matrix_has_no_hidden_baseline(self):
+        value = fixture()
+        value["shifts"] = []
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(result["assignments"], [])
+
+    def test_positive_requirement_with_zero_employees_is_infeasible(self):
+        value = fixture(); value["rules"] = [rule()]
+        self.assertEqual(solve(value)["status"], "infeasible")
+
+    def test_exact_headcount(self):
+        value = fixture(); value["employees"] = [employee(), employee("second")]
+        value["rules"] = [rule(min=2, max=2)]
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(len(result["assignments"]), 2)
+
+    def test_split_shifts_are_two_assignments_but_one_employee_day(self):
+        value = fixture(); value["employees"] = [employee(constraints=constraints(maxDaysPerWeek=1))]
+        value["shifts"].append(shift("afternoon", "10:00", "12:00"))
+        value["rules"] = [rule(), rule("two-shifts", metric="assignments", min=2, max=2)]
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(len(result["assignments"]), 2)
+        self.assertEqual(result["workingMinutes"], 240)
+
+    def test_missing_qualified_role_cannot_be_faked_by_indicator(self):
+        value = fixture(); value["employees"] = [employee()]
+        value["roles"].append({"id": "management", "name": "Management", "constraints": constraints()})
+        value["rules"] = [rule(roleIds=["management"])]
+        self.assertEqual(solve(value)["status"], "infeasible")
+
+    def test_weekly_management_shift_requirement(self):
+        value = fixture(); value["employees"] = [employee()]
+        value["rules"] = [rule(scope="week", metric="assignments", min=2, max=2, dates=[])]
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(len(result["assignments"]), 8)
+
+    def test_weekly_day_cap_does_not_become_monthly_cap(self):
+        value = fixture(); value["employees"] = [employee(constraints=constraints(maxDaysPerWeek=1))]
+        value["rules"] = [rule(scope="week", metric="assignments", dates=[])]
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(len(result["assignments"]), 4)
+
+    def test_stricter_role_weekly_cap_wins(self):
+        value = fixture(); value["employees"] = [employee(constraints=constraints(maxDaysPerWeek=4))]
+        value["roles"][0]["constraints"]["maxDaysPerWeek"] = 2
+        value["rules"] = [rule(scope="week", metric="assignments", min=3, max=3, dates=[])]
+        self.assertEqual(solve(value)["status"], "infeasible")
+
+    def test_maximum_consecutive_days(self):
+        value = fixture(); value["employees"] = [employee(constraints=constraints(maxConsecutiveDays=3))]
+        value["rules"] = [rule(dates=[f"2027-02-0{day}" for day in range(1, 5)])]
+        self.assertEqual(solve(value)["status"], "infeasible")
+
+    def test_locked_unavailability_is_not_dropped(self):
+        value = fixture(); value["employees"] = [employee(constraints=constraints(allowedWeekdays=[]))]
+        value["assignments"] = [assignment("locked")]
+        self.assertEqual(solve(value)["status"], "infeasible")
+
+    def test_overnight_overlap_and_same_day_overlap_are_forbidden(self):
+        value = fixture(); value["employees"] = [employee()]
+        value["settings"]["minRestMinutes"] = 0
+        value["shifts"] = [shift("night", "22:00", "06:00"), shift("early", "05:00", "07:00")]
+        value["assignments"] = [assignment("one", "night"), assignment("two", "early", "2027-02-02")]
+        self.assertEqual(solve(value)["status"], "infeasible")
+        value["shifts"] = [shift(), shift("overlap", "09:00", "11:00")]
+        value["assignments"] = [assignment("one"), assignment("two", "overlap")]
+        self.assertEqual(solve(value)["status"], "infeasible")
+
+    def test_targets_use_unbounded_deviation_slack(self):
+        value = fixture(); value["employees"] = [employee(weeklyTargetMinutes=90)]
+        value["settings"]["objective"] = "targets"
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(result["workingMinutes"], 360)
+
+    def test_candidate_validator_checks_coverage_and_locks(self):
+        value = fixture(); value["employees"] = [employee()]
+        value["rules"] = [rule()]; value["assignments"] = [assignment("lock")]
+        errors = validate_result(value, [])
+        self.assertTrue(any("ruleId" in error for error in errors))
+        self.assertTrue(any("Gesperrter" in error["message"] for error in errors))
+
+    def test_invalid_references_ranges_and_shapes_are_rejected(self):
+        mutations = [lambda x: x["employees"][0].update(roleIds=["missing"]),
+                     lambda x: x["rules"].append(rule(min=2, max=1)),
+                     lambda x: x["shifts"][0].update(end="08:00"),
+                     lambda x: x["settings"].update(maxMinutesPerDay=0),
+                     lambda x: x.update(month="2027-+2")]
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                value = fixture(); value["employees"] = [employee()]; mutation(value)
+                with self.assertRaises(ValueError): solve(value)
+
+    def test_input_and_lock_values_are_preserved(self):
+        value = fixture(); value["employees"] = [employee()]
+        value["assignments"] = [assignment("keep")]
+        original = copy.deepcopy(value)
+        result = solve(value)
+        self.assertEqual(value, original)
+        self.assertIn(value["assignments"][0], result["assignments"])
+
+    def test_candidate_with_unknown_employee_returns_issues(self):
+        value = fixture(); value["employees"] = [employee()]
+        value["rules"] = [rule()]
+        malformed = assignment("bad", employeeId="not-an-employee")
+        self.assertTrue(validate_result(value, [malformed]))
+
+    def test_global_consecutive_limit_cannot_be_relaxed_by_person(self):
+        value = fixture(); value["employees"] = [employee()]
+        value["employees"][0]["constraints"]["maxConsecutiveDays"] = 20
+        value["assignments"] = [assignment(f"lock-{day}", date=f"2027-02-{day:02d}", locked=True) for day in range(1,13)]
+        self.assertTrue(validate_result(value, value["assignments"]))
+        self.assertEqual(solve(value)["status"], "infeasible")
+        value["assignments"] = value["assignments"][:11]
+        self.assertEqual(solve(value)["status"], "optimal")
+        value["employees"][0]["constraints"]["maxConsecutiveDays"] = 3
+        self.assertEqual(solve(value)["status"], "infeasible")
+
+    def test_companions_are_same_person_same_day_and_bidirectional(self):
+        value = fixture(); value["employees"] = [employee(), employee("second")]
+        value["shifts"] = [shift(), shift("admin", "10:00", "10:30")]
+        value["shifts"][0]["companionShiftIds"] = ["admin"]
+        value["shifts"][1]["companionShiftIds"] = ["morning"]
+        value["shifts"][1]["planRow"] = "Verwaltung"
+        value["rules"] = [rule(shiftIds=["morning"])]
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(len(result["assignments"]), 2)
+        self.assertEqual(len({(item["employeeId"],item["date"]) for item in result["assignments"]}), 1)
+        self.assertTrue(validate_result(value, [assignment("one")]))
+        self.assertTrue(validate_result(value, [assignment("two", "admin")]))
+        value["assignments"] = [assignment("locked", "admin")]
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(len(result["assignments"]), 2)
+        value["shifts"][0]["end"] = "10:15"
+        self.assertEqual(solve(value)["status"], "infeasible")
+
+    def test_companion_eligibility_and_person_caps_remain_binding(self):
+        value = fixture(); value["employees"] = [employee(constraints=constraints(maxMinutesPerWeek=120))]
+        value["shifts"] = [shift(), shift("admin", "10:00", "10:30")]
+        value["shifts"][0]["companionShiftIds"] = ["admin"]
+        value["shifts"][1]["companionShiftIds"] = ["morning"]
+        value["rules"] = [rule(shiftIds=["morning"])]
+        self.assertEqual(solve(value)["status"], "infeasible")
+        value["employees"][0]["constraints"] = constraints()
+        value["roles"].append({"id":"other", "name":"Other", "constraints":constraints()})
+        value["shifts"][1]["roleIds"] = ["other"]
+        self.assertEqual(solve(value)["status"], "infeasible")
+
+    def test_companion_graph_must_be_symmetric_and_known(self):
+        value = fixture(); value["shifts"][0]["companionShiftIds"] = ["missing"]
+        self.assertRaises(ValueError, solve, value)
+        value["shifts"][0]["companionShiftIds"] = ["morning"]
+        self.assertRaises(ValueError, solve, value)
+        value["shifts"].append(shift("admin", "10:00", "10:30"))
+        value["shifts"][0]["companionShiftIds"] = ["admin"]
+        self.assertRaises(ValueError, solve, value)
+
+    def test_three_companion_shifts_share_one_headcount(self):
+        value = fixture(); value["employees"] = [employee()]
+        value["shifts"] = [shift(), shift("admin", "10:00", "10:30"), shift("third", "10:30", "11:00")]
+        value["shifts"][0]["companionShiftIds"] = ["admin"]
+        value["shifts"][1]["companionShiftIds"] = ["morning", "third"]
+        value["shifts"][2]["companionShiftIds"] = ["admin"]
+        value["rules"] = [rule(), rule("three", metric="assignments", min=3, max=3)]
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(len(result["assignments"]), 3)
+        self.assertEqual(result["workingMinutes"], 180)
+        value["employees"].append(employee("second"))
+        partial = [assignment("one"), assignment("two", "admin", employeeId="second")]
+        self.assertTrue(validate_result(value, partial))
+
+    def test_weekly_target_calendar_prorating(self):
+        self.assertEqual(monthly_target_minutes(2310, "2027-02"), 9240)
+        self.assertEqual(monthly_target_minutes(2310, "2028-02"), 9570)
+        self.assertEqual(monthly_target_minutes(2310, "2027-04"), 9900)
+        self.assertEqual(monthly_target_minutes(2310, "2026-12"), 10230)
+        self.assertEqual(monthly_target_minutes(0, "2026-12"), 0)
+        self.assertEqual(monthly_target_minutes(1, "2026-12"), 4)
+        self.assertRaises(ValueError, monthly_target_minutes, -1, "2026-12")
+
+    def test_administration_role_permission_blocks_kitchen_help(self):
+        value = fixture()
+        value["roles"].append({"id":"management", "name":"Management", "constraints":constraints()})
+        value["employees"] = [employee()]
+        value["shifts"][0]["roleIds"] = ["management"]
+        value["rules"] = [rule()]
+        self.assertEqual(solve(value)["status"], "infeasible")
+        self.assertTrue(validate_result(value, [assignment("forbidden")]))
+        value["employees"][0]["roleIds"].append("management")
+        self.assertEqual(solve(value)["status"], "optimal")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

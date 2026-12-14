@@ -1,0 +1,95 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: app
+    environment:
+      APP_ENV: local
+      APP_NAME: Schichtwerk
+      APP_KEY: ${APP_KEY:?Run scripts/setup-local.ps1 first}
+      APP_URL: http://localhost:8080
+      APP_LOCALE: de
+      APP_FALLBACK_LOCALE: de
+      APP_DEBUG: "false"
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_DATABASE: schichtwerk
+      DB_USERNAME: schichtwerk
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/setup-local.ps1 first}
+      SESSION_DRIVER: file
+      SESSION_ENCRYPT: "true"
+      CACHE_STORE: file
+      QUEUE_CONNECTION: sync
+      LOG_CHANNEL: stderr
+    volumes:
+      - app-storage:/var/www/html/storage
+    networks:
+      - frontend
+      - backend
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
+
+  nginx:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: nginx
+    depends_on:
+      - app
+      - solver
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/up"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 128m
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - frontend
+      - planning
+
+  solver:
+    build:
+      context: .
+      dockerfile: docker/solver/Dockerfile
+    networks:
+      - planning
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    mem_limit: 1g
+    cpus: 2
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  db:
+    image: postgres:17-alpine
+    profiles:
+      - database
+    environment:
+      POSTGRES_DB: schichtwerk
+      POSTGRES_USER: schichtwerk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/setup-local.ps1 first}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - backend
+
+volumes:
+  app-storage:
+  postgres-data:
+
+networks:
+  frontend:
+  planning:
+  backend:

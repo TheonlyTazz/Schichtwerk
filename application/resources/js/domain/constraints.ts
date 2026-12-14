@@ -1,0 +1,440 @@
+import type {
+    Assignment,
+    Employee,
+    EmployeeConstraints,
+    Issue,
+    PlannerState,
+    Role,
+    RulePeriod,
+    Shift,
+    CoverageRule,
+} from "./types";
+
+const dateValue = (date: string): number => Date.parse(`${date}T00:00:00Z`);
+const daysInMonth = (month: string): string[] => {
+    const [y, m] = month.split("-").map(Number),
+        count = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return Array.from(
+        { length: count },
+        (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`,
+    );
+};
+const weekday = (date: string): number => {
+    const d = new Date(`${date}T00:00:00Z`).getUTCDay();
+    return d === 0 ? 7 : d;
+};
+const isoWeek = (date: string): string => {
+    const d = new Date(`${date}T00:00:00Z`);
+    const th = new Date(
+        Date.UTC(
+            d.getUTCFullYear(),
+            d.getUTCMonth(),
+            d.getUTCDate() + (4 - (d.getUTCDay() || 7)),
+        ),
+    );
+    const year = th.getUTCFullYear();
+    const first = new Date(Date.UTC(year, 0, 1));
+    const week = Math.ceil(
+        ((th.getTime() - first.getTime()) / 86400000 + 1) / 7,
+    );
+    return `${year}-W${String(week).padStart(2, "0")}`;
+};
+export { daysInMonth };
+
+export function shiftMinutes(shift: Shift): number {
+    const parse = (s: string): number => {
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s))
+            throw new Error(`Invalid shift time: ${s}`);
+        const [h, m] = s.split(":").map(Number);
+        return h * 60 + m;
+    };
+    const start = parse(shift.start),
+        end = parse(shift.end);
+    let elapsed = end - start;
+    if (elapsed < 0) elapsed += 1440;
+    if (elapsed === 0) throw new Error("Shift start and end cannot be equal");
+    const result = elapsed - shift.breakMinutes;
+    if (
+        !Number.isInteger(shift.breakMinutes) ||
+        shift.breakMinutes < 0 ||
+        result <= 0
+    )
+        throw new Error("Shift net duration must be positive");
+    return result;
+}
+export function effectiveConstraints(
+    employee: Employee,
+    roles: Role[],
+    globalMaxConsecutiveDays: number,
+): EmployeeConstraints {
+    const relevant = roles.filter((r) => employee.roleIds.includes(r.id));
+    if (relevant.length !== employee.roleIds.length)
+        throw new Error(`Unknown role for employee ${employee.id}`);
+    const all = [employee.constraints, ...relevant.map((r) => r.constraints)];
+    const minimum = (
+        field: "maxConsecutiveDays" | "maxDaysPerWeek" | "maxMinutesPerWeek",
+    ): number | null => {
+        const values = all
+            .map((c) => c[field])
+            .filter((v): v is number => v !== null);
+        return values.length ? Math.min(...values) : null;
+    };
+    const allowed = [1, 2, 3, 4, 5, 6, 7].filter((day) =>
+        all.every((c) => c.allowedWeekdays.includes(day)),
+    );
+    return {
+        maxConsecutiveDays: Math.min(
+            globalMaxConsecutiveDays,
+            minimum("maxConsecutiveDays") ?? globalMaxConsecutiveDays,
+        ),
+        maxDaysPerWeek: minimum("maxDaysPerWeek"),
+        maxMinutesPerWeek: minimum("maxMinutesPerWeek"),
+        allowedWeekdays: allowed,
+    };
+}
+export function allowedForEmployee(shift: Shift, employee: Employee): boolean {
+    return (
+        employee.active &&
+        (shift.allRoles ||
+            shift.roleIds.some((role) => employee.roleIds.includes(role)))
+    );
+}
+export function rulePeriods(rule: CoverageRule, month: string): RulePeriod[] {
+    const selected = daysInMonth(month).filter(
+        (d) =>
+            rule.weekdays.includes(weekday(d)) &&
+            (rule.dates.length === 0 || rule.dates.includes(d)),
+    );
+    if (rule.scope === "day")
+        return selected.map((d) => ({ label: d, dates: [d] }));
+    if (rule.scope === "month")
+        return selected.length ? [{ label: month, dates: selected }] : [];
+    const groups = new Map<string, string[]>();
+    selected.forEach((d) => {
+        const label = isoWeek(d);
+        const dates = groups.get(label) ?? [];
+        dates.push(d);
+        groups.set(label, dates);
+    });
+    return [...groups].map(([label, dates]) => ({ label, dates }));
+}
+
+type Interval = {
+    assignment: Assignment;
+    start: number;
+    end: number;
+    minutes: number;
+    date: string;
+};
+export function checkAssignments(
+    state: PlannerState,
+    assignments: Assignment[] = state.assignments,
+): Issue[] {
+    const issues: Issue[] = [];
+    const employeeById = new Map(state.employees.map((e) => [e.id, e])),
+        shiftById = new Map(state.shifts.map((s) => [s.id, s]));
+    const monthDays = new Set(daysInMonth(state.month));
+    const visible = assignments.filter((a) => monthDays.has(a.date));
+    if (assignments.some((a) => !monthDays.has(a.date)))
+        issues.push({
+            severity: "warning",
+            message:
+                "Cross-month assignments are retained but hard checks cover only the visible month",
+        });
+    const seen = new Set<string>();
+    const intervals = new Map<string, Interval[]>();
+    for (const a of visible) {
+        const employee = employeeById.get(a.employeeId),
+            shift = shiftById.get(a.shiftId);
+        if (!employee || !shift) {
+            issues.push({
+                severity: "error",
+                message: "Assignment references an unknown employee or shift",
+                employeeId: a.employeeId,
+                date: a.date,
+            });
+            continue;
+        }
+        for (const companionId of shift.companionShiftIds) {
+            if (
+                !visible.some(
+                    (item) =>
+                        item.employeeId === a.employeeId &&
+                        item.date === a.date &&
+                        item.shiftId === companionId,
+                )
+            ) {
+                issues.push({
+                    severity: "error",
+                    employeeId: a.employeeId,
+                    date: a.date,
+                    message: `${shift.code} muss am selben Tag mit ${shiftById.get(companionId)?.code} geplant werden`,
+                });
+            }
+        }
+        const duplicate = JSON.stringify([a.employeeId, a.shiftId, a.date]);
+        if (seen.has(duplicate))
+            issues.push({
+                severity: "error",
+                message: "Duplicate employee/shift/date assignment",
+                employeeId: a.employeeId,
+                date: a.date,
+            });
+        seen.add(duplicate);
+        if (!allowedForEmployee(shift, employee))
+            issues.push({
+                severity: "error",
+                message: "Employee is not eligible for this shift",
+                employeeId: a.employeeId,
+                date: a.date,
+            });
+        if (employee.unavailableDates.includes(a.date))
+            issues.push({
+                severity: "error",
+                message: "Employee is unavailable on this date",
+                employeeId: a.employeeId,
+                date: a.date,
+            });
+        const constraints = effectiveConstraints(
+            employee,
+            state.roles,
+            state.settings.maxConsecutiveDays,
+        );
+        if (!constraints.allowedWeekdays.includes(weekday(a.date)))
+            issues.push({
+                severity: "error",
+                message: "Employee is unavailable on this weekday",
+                employeeId: a.employeeId,
+                date: a.date,
+            });
+        let minutes = 0;
+        try {
+            minutes = shiftMinutes(shift);
+        } catch (error) {
+            issues.push({
+                severity: "error",
+                message:
+                    error instanceof Error ? error.message : "Invalid shift",
+                date: a.date,
+            });
+            continue;
+        }
+        const startDay = dateValue(a.date),
+            startClock =
+                Number(shift.start.slice(0, 2)) * 60 +
+                Number(shift.start.slice(3)),
+            endClock =
+                Number(shift.end.slice(0, 2)) * 60 + Number(shift.end.slice(3));
+        const start = startDay + startClock * 60000,
+            end =
+                startDay +
+                (endClock <= startClock ? 1440 + endClock : endClock) * 60000;
+        const list = intervals.get(a.employeeId) ?? [];
+        list.push({ assignment: a, start, end, minutes, date: a.date });
+        intervals.set(a.employeeId, list);
+    }
+    for (const [employeeId, list] of intervals) {
+        const employee = employeeById.get(employeeId);
+        if (!employee) continue;
+        const c = effectiveConstraints(
+            employee,
+            state.roles,
+            state.settings.maxConsecutiveDays,
+        );
+        const byDate = new Map<string, Interval[]>();
+        list.forEach((i) => {
+            const d = byDate.get(i.date) ?? [];
+            d.push(i);
+            byDate.set(i.date, d);
+        });
+        for (const [date, items] of byDate) {
+            items.sort((a, b) => a.start - b.start);
+            let total = 0;
+            items.forEach((item, index) => {
+                total += item.minutes;
+                if (index > 0 && item.start < items[index - 1].end)
+                    issues.push({
+                        severity: "error",
+                        message: "Overlapping shifts",
+                        employeeId,
+                        date,
+                    });
+            });
+            if (total > state.settings.maxMinutesPerDay)
+                issues.push({
+                    severity: "error",
+                    message: "Daily working-time maximum exceeded",
+                    employeeId,
+                    date,
+                });
+        }
+        const ordered = [...list].sort((a, b) => a.start - b.start);
+        for (let i = 1; i < ordered.length; i++)
+            if (ordered[i].start < ordered[i - 1].end)
+                issues.push({
+                    severity: "error",
+                    message: "Overlapping shifts",
+                    employeeId,
+                    date: ordered[i].date,
+                });
+        const byStartDate = [...byDate].sort(([a], [b]) => a.localeCompare(b));
+        for (let i = 1; i < byStartDate.length; i++) {
+            const prior = byStartDate[i - 1][1].reduce(
+                    (x, y) => Math.max(x, y.end),
+                    0,
+                ),
+                next = byStartDate[i][1].reduce(
+                    (x, y) => Math.min(x, y.start),
+                    Number.POSITIVE_INFINITY,
+                );
+            if (next - prior < state.settings.minRestMinutes * 60000)
+                issues.push({
+                    severity: "error",
+                    message: "Minimum rest time exceeded",
+                    employeeId,
+                    date: byStartDate[i][0],
+                });
+        }
+        const visibleDates = [...byDate.keys()];
+        const dateSet = new Set(visibleDates);
+        if (c.maxConsecutiveDays !== null) {
+            let run = 0;
+            for (const d of daysInMonth(state.month)) {
+                if (dateSet.has(d)) run++;
+                else run = 0;
+                if (run > c.maxConsecutiveDays)
+                    issues.push({
+                        severity: "error",
+                        message: "Maximum consecutive days exceeded",
+                        employeeId,
+                        date: d,
+                    });
+            }
+        }
+        const weeks = new Map<string, string[]>();
+        visibleDates.forEach((d) => {
+            const w = isoWeek(d),
+                x = weeks.get(w) ?? [];
+            x.push(d);
+            weeks.set(w, x);
+        });
+        for (const [w, ds] of weeks) {
+            const mins = ds.reduce(
+                (sum, d) =>
+                    sum +
+                    (byDate.get(d) ?? []).reduce((x, y) => x + y.minutes, 0),
+                0,
+            );
+            if (c.maxDaysPerWeek !== null && ds.length > c.maxDaysPerWeek)
+                issues.push({
+                    severity: "error",
+                    message: `Maximum days per week exceeded (${w})`,
+                    employeeId,
+                });
+            if (c.maxMinutesPerWeek !== null && mins > c.maxMinutesPerWeek)
+                issues.push({
+                    severity: "error",
+                    message: `Maximum minutes per week exceeded (${w})`,
+                    employeeId,
+                });
+        }
+        const partialWeek = [
+            ...new Set(daysInMonth(state.month).map(isoWeek)),
+        ].some(
+            (week) =>
+                daysInMonth(state.month).filter((day) => isoWeek(day) === week)
+                    .length < 7,
+        );
+        if (
+            c.maxConsecutiveDays !== null ||
+            ((c.maxDaysPerWeek !== null || c.maxMinutesPerWeek !== null) &&
+                partialWeek)
+        )
+            issues.push({
+                severity: "warning",
+                message:
+                    "Employee weekly/consecutive constraints are evaluated only within the visible month; cross-month labor accounting is incomplete",
+                employeeId,
+            });
+    }
+    for (const rule of state.rules.filter((r) => r.enabled)) {
+        for (const period of rulePeriods(rule, state.month)) {
+            const matches = visible
+                .filter((a) => period.dates.includes(a.date))
+                .filter((a) => {
+                    const e = employeeById.get(a.employeeId),
+                        s = shiftById.get(a.shiftId);
+                    return (
+                        !!e &&
+                        !!s &&
+                        (rule.roleIds.length === 0 ||
+                            rule.roleIds.some((id) =>
+                                e.roleIds.includes(id),
+                            )) &&
+                        (rule.shiftIds.length === 0 ||
+                            rule.shiftIds.includes(s.id))
+                    );
+                });
+            const count =
+                rule.metric === "employees"
+                    ? new Set(matches.map((a) => a.employeeId)).size
+                    : matches.length;
+            if (
+                (rule.min !== null && count < rule.min) ||
+                (rule.max !== null && count > rule.max)
+            )
+                issues.push({
+                    severity: "error",
+                    message: `Coverage rule ${rule.name} violated for ${period.label}: ${count}`,
+                    ruleId: rule.id,
+                });
+            if (
+                rule.scope === "week" &&
+                daysInMonth(state.month).filter(
+                    (d) => isoWeek(d) === period.label,
+                ).length < 7
+            )
+                issues.push({
+                    severity: "warning",
+                    message: `Weekly coverage ${rule.name} is evaluated only within visible month (${period.label}); cross-month labor accounting is incomplete`,
+                    ruleId: rule.id,
+                });
+        }
+    }
+    return issues;
+}
+
+export function companionGroup(shiftId: string, shifts: Shift[]): Shift[] {
+    const found = new Map<string, Shift>();
+    const pending = [shiftId];
+    while (pending.length) {
+        const id = pending.pop();
+        if (!id || found.has(id)) continue;
+        const shift = shifts.find((item) => item.id === id);
+        if (!shift) throw new Error("Unbekannte Schichtkombination");
+        found.set(id, shift);
+        pending.push(...shift.companionShiftIds);
+    }
+    return [...found.values()];
+}
+export function planningRows(
+    employee: Employee,
+    shifts: Shift[],
+    assignments: Assignment[],
+): string[] {
+    return [
+        ...new Set(
+            shifts
+                .filter(
+                    (shift) =>
+                        allowedForEmployee(shift, employee) ||
+                        assignments.some(
+                            (item) =>
+                                item.employeeId === employee.id &&
+                                item.shiftId === shift.id,
+                        ),
+                )
+                .map((shift) => shift.planRow),
+        ),
+    ];
+}

@@ -1,0 +1,980 @@
+<script setup lang="ts">
+import { ref } from "vue";
+import { validatePlanner } from "../domain/validation";
+import { monthlyTargetMinutes } from "../domain/targets";
+import { Head } from "@inertiajs/vue3";
+import AssignmentGrid from "../components/matrix/AssignmentGrid.vue";
+import ConstraintRuleList from "../components/matrix/ConstraintRuleList.vue";
+import { usePlanner } from "../composables/usePlanner";
+const {
+    state,
+    tab,
+    notice,
+    error,
+    loadError,
+    optimizing,
+    fileInput,
+    roleEdit,
+    employeeEdit,
+    shiftEdit,
+    ruleEdit,
+    dateList,
+    issues,
+    roleById,
+    clone,
+    nullableInput,
+    setSetting,
+    setConsecutiveDays,
+    setObjective,
+    addAssignment,
+    removeAssignment,
+    toggleLock,
+    updateMonth,
+    upsertRole,
+    upsertEmployee,
+    upsertShift,
+    upsertRule,
+    deleteRole,
+    deleteEmployee,
+    deleteShift,
+    deleteRule,
+    newRole,
+    newEmployee,
+    newShift,
+    newRule,
+    editRule,
+    template,
+    optimize,
+    exportJson,
+    importJson,
+} = usePlanner();
+const pdfBusy = ref(false);
+async function downloadPdf(): Promise<void> {
+    if (pdfBusy.value) return;
+    pdfBusy.value = true;
+    error.value = "";
+    try {
+        const snapshot = validatePlanner(state.value);
+        const { exportSchedulePdf } = await import(
+            "../services/exportSchedulePdf"
+        );
+        await exportSchedulePdf(snapshot);
+        notice.value =
+            "PDF erstellt. Die Datei kann im Querformat gedruckt werden.";
+    } catch (reason: unknown) {
+        error.value =
+            reason instanceof Error
+                ? reason.message
+                : "PDF-Export fehlgeschlagen";
+    } finally {
+        pdfBusy.value = false;
+    }
+}
+const absenceDate = ref("");
+function hours(minutes: number | null): number | null {
+    return minutes === null ? null : Number((minutes / 60).toFixed(4));
+}
+function hoursInput(event: Event): number | null {
+    const value = nullableInput(event);
+    return value === null ? null : Math.round(value * 60);
+}
+function addAbsence(): void {
+    if (!employeeEdit.value || !absenceDate.value) return;
+    if (!employeeEdit.value.unavailableDates.includes(absenceDate.value)) {
+        employeeEdit.value.unavailableDates.push(absenceDate.value);
+        employeeEdit.value.unavailableDates.sort();
+    }
+    absenceDate.value = "";
+}
+</script>
+<template>
+    <Head title="Dienstplan" />
+    <main class="app-shell">
+        <div v-if="loadError" class="alert error" role="alert">
+            {{ loadError }} — Gespeicherte Daten wurden nicht überschrieben.
+        </div>
+        <fieldset
+            class="workspace-controls"
+            :disabled="Boolean(loadError) || optimizing"
+        >
+            <header class="topbar">
+                <div class="brand">
+                    <span class="brand-mark">S</span><span>Schichtwerk</span>
+                </div>
+                <div class="top-actions">
+                    <label
+                        >Monat
+                        <input
+                            type="month"
+                            :value="state.month"
+                            @change="
+                                updateMonth(
+                                    ($event.target as HTMLInputElement).value,
+                                )
+                            " /></label
+                    ><button
+                        class="button secondary"
+                        type="button"
+                        @click="exportJson"
+                    >
+                        Export</button
+                    ><button
+                        class="button secondary"
+                        type="button"
+                        @click="fileInput?.click()"
+                    >
+                        Import</button
+                    ><input
+                        ref="fileInput"
+                        hidden
+                        type="file"
+                        accept="application/json"
+                        @change="importJson"
+                    />
+                </div>
+            </header>
+            <nav class="tabs">
+                <button
+                    v-for="item in [
+                        ['schedule', 'Dienstplan'],
+                        ['employees', 'Mitarbeitende'],
+                        ['roles', 'Rollen'],
+                        ['shifts', 'Schichten'],
+                        ['rules', 'Regelmatrix'],
+                    ] as const"
+                    :key="item[0]"
+                    :class="{ active: tab === item[0] }"
+                    type="button"
+                    @click="tab = item[0]"
+                >
+                    {{ item[1] }}
+                </button>
+            </nav>
+            <div v-if="error" class="alert error" role="alert">
+                {{ error }} <button type="button" @click="error = ''">×</button>
+            </div>
+            <div v-if="notice" class="alert success">{{ notice }}</div>
+            <section v-if="tab === 'schedule'" class="content">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">{{ state.month }}</p>
+                        <h1>Dienstplan</h1>
+                        <p class="muted">
+                            Die Optimierung verändert freie Einsätze im
+                            sichtbaren Monat. Gesperrte Einsätze und andere
+                            Monate bleiben erhalten.
+                        </p>
+                    </div>
+                    <div class="button-row">
+                        <button
+                            class="button secondary"
+                            type="button"
+                            :disabled="pdfBusy || optimizing"
+                            @click="downloadPdf"
+                        >
+                            {{
+                                pdfBusy
+                                    ? "PDF wird erstellt …"
+                                    : "PDF exportieren"
+                            }}
+                        </button>
+                        <button
+                            class="button primary"
+                            type="button"
+                            :disabled="optimizing"
+                            @click="optimize"
+                        >
+                            {{ optimizing ? "Optimiert …" : "Optimieren" }}
+                        </button>
+                    </div>
+                </div>
+                <AssignmentGrid
+                    :employees="state.employees"
+                    :shifts="state.shifts"
+                    :dates="dateList"
+                    :assignments="state.assignments"
+                    @add="addAssignment"
+                    @remove="removeAssignment"
+                    @toggle-lock="toggleLock"
+                />
+                <div class="settings-card">
+                    <h2>Konflikte und Prüfhinweise</h2>
+                    <p v-if="!issues.length" class="muted">
+                        Keine Regelverstöße im sichtbaren Monat.
+                    </p>
+                    <ul class="issue-list">
+                        <li
+                            v-for="(issue, index) in issues"
+                            :key="index"
+                            :class="issue.severity"
+                        >
+                            <strong>{{
+                                issue.severity === "error" ? "Regel" : "Hinweis"
+                            }}</strong>
+                            ·
+                            {{
+                                issue.employeeId
+                                    ? state.employees.find(
+                                          (person) =>
+                                              person.id === issue.employeeId,
+                                      )?.name + ": "
+                                    : ""
+                            }}{{ issue.message }}
+                        </li>
+                    </ul>
+                </div>
+                <div class="settings-card">
+                    <h2>Globale Mitarbeiterregeln</h2>
+                    <p class="muted">
+                        Verbindlich für alle Mitarbeitenden. Rollen und
+                        persönliche Regeln können diese Grenzen nur verschärfen.
+                        Folgetage werden derzeit nur innerhalb des sichtbaren
+                        Monats geprüft.
+                    </p>
+                    <div class="form-grid">
+                        <label
+                            >Max. Arbeitstage in Folge<input
+                                type="number"
+                                min="1"
+                                step="1"
+                                :value="state.settings.maxConsecutiveDays"
+                                @change="setConsecutiveDays"
+                        /></label>
+                        <label
+                            >Mindestruhezeit (Stunden)<input
+                                :value="hours(state.settings.minRestMinutes)"
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                @change="
+                                    setSetting('minRestMinutes', $event)
+                                " /></label
+                        ><label
+                            >Max. Arbeitszeit pro Tag (Stunden)<input
+                                :value="hours(state.settings.maxMinutesPerDay)"
+                                type="number"
+                                step="0.01"
+                                min="1"
+                                @change="
+                                    setSetting('maxMinutesPerDay', $event)
+                                " /></label
+                        ><label
+                            >Optimierungsziel<select
+                                :value="state.settings.objective"
+                                @change="setObjective"
+                            >
+                                <option value="demand">
+                                    Arbeitszeit minimieren
+                                </option>
+                                <option value="targets">
+                                    Vertragsziele berücksichtigen
+                                </option>
+                            </select></label
+                        >
+                    </div>
+                </div>
+            </section>
+            <section v-else-if="tab === 'employees'" class="content">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">Team</p>
+                        <h1>Mitarbeitende</h1>
+                    </div>
+                    <button
+                        class="button primary"
+                        type="button"
+                        @click="newEmployee"
+                    >
+                        + Person
+                    </button>
+                </div>
+                <div class="card-grid">
+                    <article
+                        v-for="employee in state.employees"
+                        :key="employee.id"
+                        class="entity-card"
+                    >
+                        <div>
+                            <h2>{{ employee.name || "Ohne Namen" }}</h2>
+                            <p v-if="employee.weeklyTargetMinutes !== null">
+                                {{
+                                    hours(
+                                        employee.weeklyTargetMinutes,
+                                    )?.toLocaleString("de-DE", {
+                                        maximumFractionDigits: 2,
+                                    })
+                                }}
+                                Std./Woche · Monatssoll
+                                {{
+                                    hours(
+                                        monthlyTargetMinutes(
+                                            employee.weeklyTargetMinutes,
+                                            state.month,
+                                        ),
+                                    )?.toLocaleString("de-DE", {
+                                        maximumFractionDigits: 2,
+                                    })
+                                }}
+                                Std.
+                            </p>
+                            <p>
+                                {{ employee.active ? "Aktiv" : "Inaktiv" }} ·
+                                {{
+                                    employee.roleIds
+                                        .map((id) => roleById(id)?.name ?? id)
+                                        .join(", ") || "Keine Rolle"
+                                }}
+                            </p>
+                        </div>
+                        <div class="button-row">
+                            <button
+                                class="button secondary"
+                                type="button"
+                                @click="employeeEdit = clone(employee)"
+                            >
+                                Bearbeiten</button
+                            ><button
+                                class="button danger"
+                                type="button"
+                                @click="deleteEmployee(employee)"
+                            >
+                                Löschen
+                            </button>
+                        </div>
+                    </article>
+                </div>
+                <div v-if="employeeEdit" class="editor-card">
+                    <h2>Mitarbeitende Person</h2>
+                    <p class="muted">
+                        Vertragsziel in Stunden pro Woche. Monatssoll =
+                        Wochenstunden × Kalendertage ÷ 7, auf ganze Minuten
+                        gerundet. Das ist ein durchschnittliches Wochenziel; die
+                        einzelnen Wochen dürfen abweichen. Das Ziel wirkt bei
+                        „Vertragsziele berücksichtigen“; „Arbeitszeit
+                        minimieren“ plant weiterhin nur den Bedarf.
+                    </p>
+                    <p
+                        v-if="
+                            employeeEdit.weeklyTargetMinutes !== null &&
+                            Number.isSafeInteger(
+                                employeeEdit.weeklyTargetMinutes,
+                            ) &&
+                            employeeEdit.weeklyTargetMinutes >= 0
+                        "
+                        class="muted"
+                    >
+                        Abgeleitetes Soll für {{ state.month }}:
+                        {{
+                            hours(
+                                monthlyTargetMinutes(
+                                    employeeEdit.weeklyTargetMinutes,
+                                    state.month,
+                                ),
+                            )?.toLocaleString("de-DE", {
+                                maximumFractionDigits: 2,
+                            })
+                        }}
+                        Stunden.
+                    </p>
+                    <p class="muted">
+                        Für alle gelten maximal
+                        {{ state.settings.maxConsecutiveDays }} Arbeitstage in
+                        Folge sowie die globalen Ruhe- und Tageshöchstzeiten
+                        (unter Dienstplan). Persönliche Angaben können diese
+                        Grenzen nur verschärfen.
+                    </p>
+                    <p class="muted">
+                        Zeitangaben in Dezimalstunden: 7,75 = 7 Stunden 45
+                        Minuten. Leere optionale Felder setzen keine Grenze.
+                    </p>
+                    <div class="form-grid">
+                        <label>Name<input v-model="employeeEdit.name" /></label
+                        ><label
+                            >Wöchentliches Stundenziel (optional)<input
+                                :value="hours(employeeEdit.weeklyTargetMinutes)"
+                                @input="
+                                    employeeEdit.weeklyTargetMinutes =
+                                        hoursInput($event)
+                                "
+                                type="number"
+                                step="0.01"
+                                min="0" /></label
+                        ><label
+                            >Max. Folgetage<input
+                                :value="
+                                    employeeEdit.constraints.maxConsecutiveDays
+                                "
+                                @input="
+                                    employeeEdit.constraints.maxConsecutiveDays =
+                                        nullableInput($event)
+                                "
+                                type="number"
+                                min="1"
+                                placeholder="keine zusätzliche Grenze" /></label
+                        ><label
+                            >Max. Tage/Woche<input
+                                :value="employeeEdit.constraints.maxDaysPerWeek"
+                                @input="
+                                    employeeEdit.constraints.maxDaysPerWeek =
+                                        nullableInput($event)
+                                "
+                                type="number"
+                                min="1"
+                                placeholder="keine zusätzliche Grenze" /></label
+                        ><label
+                            >Max. Stunden/Woche<input
+                                :value="
+                                    hours(
+                                        employeeEdit.constraints
+                                            .maxMinutesPerWeek,
+                                    )
+                                "
+                                @input="
+                                    employeeEdit.constraints.maxMinutesPerWeek =
+                                        hoursInput($event)
+                                "
+                                type="number"
+                                step="0.01"
+                                min="1"
+                                placeholder="keine zusätzliche Grenze" /></label
+                        ><label class="check"
+                            ><input
+                                v-model="employeeEdit.active"
+                                type="checkbox"
+                            />
+                            Aktiv</label
+                        ><label
+                            >Rollen<select
+                                v-model="employeeEdit.roleIds"
+                                multiple
+                            >
+                                <option
+                                    v-for="role in state.roles"
+                                    :key="role.id"
+                                    :value="role.id"
+                                >
+                                    {{ role.name }}
+                                </option>
+                            </select></label
+                        >
+                        <div>
+                            <label
+                                >Abwesenheitstag<input
+                                    v-model="absenceDate"
+                                    type="date"
+                            /></label>
+                            <button
+                                type="button"
+                                class="button secondary"
+                                :disabled="!absenceDate"
+                                @click="addAbsence"
+                            >
+                                Tag hinzufügen
+                            </button>
+                            <p class="muted">
+                                An diesen Tagen wird die Person nicht
+                                eingeplant. Eine Stundengutschrift für Urlaub
+                                oder Krankheit ist damit nicht festgelegt.
+                            </p>
+                            <ul>
+                                <li
+                                    v-for="date in employeeEdit.unavailableDates"
+                                    :key="date"
+                                >
+                                    {{ date.split("-").reverse().join(".") }}
+                                    <button
+                                        type="button"
+                                        :aria-label="`Abwesenheit am ${date} entfernen`"
+                                        @click="
+                                            employeeEdit.unavailableDates =
+                                                employeeEdit.unavailableDates.filter(
+                                                    (item) => item !== date,
+                                                )
+                                        "
+                                    >
+                                        Entfernen
+                                    </button>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                    <p class="field-label">Erlaubte Wochentage</p>
+                    <div class="weekday-row">
+                        <label v-for="day in 7" :key="day" class="check"
+                            ><input
+                                v-model="
+                                    employeeEdit.constraints.allowedWeekdays
+                                "
+                                type="checkbox"
+                                :value="day"
+                            />{{
+                                ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][
+                                    day - 1
+                                ]
+                            }}</label
+                        >
+                    </div>
+                    <div class="button-row">
+                        <button
+                            class="button primary"
+                            type="button"
+                            @click="upsertEmployee(employeeEdit)"
+                        >
+                            Speichern</button
+                        ><button
+                            class="button secondary"
+                            type="button"
+                            @click="employeeEdit = null"
+                        >
+                            Abbrechen
+                        </button>
+                    </div>
+                </div>
+            </section>
+            <section v-else-if="tab === 'roles'" class="content">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">Qualifikationen</p>
+                        <h1>Rollen</h1>
+                    </div>
+                    <button
+                        class="button primary"
+                        type="button"
+                        @click="newRole"
+                    >
+                        + Rolle
+                    </button>
+                </div>
+                <div class="card-grid">
+                    <article
+                        v-for="role in state.roles"
+                        :key="role.id"
+                        class="entity-card"
+                    >
+                        <div>
+                            <h2>{{ role.name || "Ohne Namen" }}</h2>
+                            <p>
+                                {{ role.constraints.allowedWeekdays.length }}
+                                erlaubte Wochentage
+                            </p>
+                        </div>
+                        <div class="button-row">
+                            <button
+                                class="button secondary"
+                                type="button"
+                                @click="roleEdit = clone(role)"
+                            >
+                                Bearbeiten</button
+                            ><button
+                                class="button danger"
+                                type="button"
+                                @click="deleteRole(role)"
+                            >
+                                Löschen
+                            </button>
+                        </div>
+                    </article>
+                </div>
+                <div v-if="roleEdit" class="editor-card">
+                    <h2>Rolle</h2>
+                    <label>Name<input v-model="roleEdit.name" /></label>
+                    <div class="form-grid">
+                        <label
+                            >Max. Folgetage<input
+                                :value="roleEdit.constraints.maxConsecutiveDays"
+                                @input="
+                                    roleEdit.constraints.maxConsecutiveDays =
+                                        nullableInput($event)
+                                "
+                                type="number"
+                                min="1"
+                                placeholder="keine zusätzliche Grenze" /></label
+                        ><label
+                            >Max. Tage/Woche<input
+                                :value="roleEdit.constraints.maxDaysPerWeek"
+                                @input="
+                                    roleEdit.constraints.maxDaysPerWeek =
+                                        nullableInput($event)
+                                "
+                                type="number"
+                                min="1"
+                                placeholder="keine zusätzliche Grenze" /></label
+                        ><label
+                            >Max. Stunden/Woche<input
+                                :value="
+                                    hours(
+                                        roleEdit.constraints.maxMinutesPerWeek,
+                                    )
+                                "
+                                @input="
+                                    roleEdit.constraints.maxMinutesPerWeek =
+                                        hoursInput($event)
+                                "
+                                type="number"
+                                step="0.01"
+                                min="1"
+                                placeholder="keine zusätzliche Grenze"
+                        /></label>
+                    </div>
+                    <p class="field-label">Erlaubte Wochentage</p>
+                    <div class="weekday-row">
+                        <label v-for="day in 7" :key="day" class="check"
+                            ><input
+                                v-model="roleEdit.constraints.allowedWeekdays"
+                                type="checkbox"
+                                :value="day"
+                            />{{
+                                ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][
+                                    day - 1
+                                ]
+                            }}</label
+                        >
+                    </div>
+                    <div class="button-row">
+                        <button
+                            class="button primary"
+                            type="button"
+                            @click="upsertRole(roleEdit)"
+                        >
+                            Speichern</button
+                        ><button
+                            class="button secondary"
+                            type="button"
+                            @click="roleEdit = null"
+                        >
+                            Abbrechen
+                        </button>
+                    </div>
+                </div>
+            </section>
+            <section v-else-if="tab === 'shifts'" class="content">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">Arbeitszeiten</p>
+                        <h1>Schichten</h1>
+                    </div>
+                    <button
+                        class="button primary"
+                        type="button"
+                        @click="newShift"
+                    >
+                        + Schicht
+                    </button>
+                </div>
+                <div class="card-grid">
+                    <article
+                        v-for="shift in state.shifts"
+                        :key="shift.id"
+                        class="entity-card"
+                    >
+                        <div>
+                            <h2>
+                                <span class="code">{{ shift.code }}</span>
+                                {{ shift.name }}
+                            </h2>
+                            <p>
+                                {{ shift.planRow }} · {{ shift.start }}–{{
+                                    shift.end
+                                }}
+                                · Pause {{ shift.breakMinutes }} Min. ·
+                                {{
+                                    shift.allRoles
+                                        ? "Alle Rollen"
+                                        : "Erlaubte Rollen: " +
+                                          shift.roleIds
+                                              .map((id) => roleById(id)?.name)
+                                              .join(", ")
+                                }}
+                            </p>
+                            <p v-if="shift.companionShiftIds.length">
+                                Immer gemeinsam:
+                                {{
+                                    shift.companionShiftIds
+                                        .map(
+                                            (id) =>
+                                                state.shifts.find(
+                                                    (item) => item.id === id,
+                                                )?.code,
+                                        )
+                                        .join(", ")
+                                }}
+                            </p>
+                        </div>
+                        <div class="button-row">
+                            <button
+                                class="button secondary"
+                                type="button"
+                                @click="shiftEdit = clone(shift)"
+                            >
+                                Bearbeiten</button
+                            ><button
+                                class="button danger"
+                                type="button"
+                                @click="deleteShift(shift)"
+                            >
+                                Löschen
+                            </button>
+                        </div>
+                    </article>
+                </div>
+                <div v-if="shiftEdit" class="editor-card">
+                    <h2>Schicht und Regeln</h2>
+                    <p class="muted">
+                        Gleiche Planzeilen-Namen bilden einen Bereich pro
+                        Person. Beliebig viele Bereiche sind möglich. Gemeinsam
+                        verknüpfte Schichten werden immer für dieselbe Person am
+                        selben Tag geplant. Beim manuellen Hinzufügen und
+                        Entfernen wird die ganze Kombination bearbeitet.
+                        Rollenfreigaben, Ruhezeiten und Zeitgrenzen gelten
+                        weiterhin.
+                    </p>
+                    <div class="form-grid">
+                        <label
+                            >Planzeile / Bereich<input
+                                v-model="shiftEdit.planRow"
+                                placeholder="Operativ, Verwaltung, ..." /></label
+                        ><label
+                            >Immer gemeinsam mit<select
+                                v-model="shiftEdit.companionShiftIds"
+                                multiple
+                            >
+                                <option
+                                    v-for="other in state.shifts.filter(
+                                        (item) => item.id !== shiftEdit?.id,
+                                    )"
+                                    :key="other.id"
+                                    :value="other.id"
+                                >
+                                    {{ other.code }} - {{ other.name }}
+                                </option>
+                            </select></label
+                        ><label>Kürzel<input v-model="shiftEdit.code" /></label
+                        ><label>Name<input v-model="shiftEdit.name" /></label
+                        ><label
+                            >Beginn<input
+                                v-model="shiftEdit.start"
+                                type="time" /></label
+                        ><label
+                            >Ende<input
+                                v-model="shiftEdit.end"
+                                type="time" /></label
+                        ><label
+                            >Pause (Min.)<input
+                                v-model.number="shiftEdit.breakMinutes"
+                                type="number"
+                                min="0"
+                        /></label>
+                    </div>
+                    <fieldset class="shift-permissions">
+                        <legend>Rollenfreigabe</legend>
+                        <label class="permission-toggle">
+                            <input
+                                v-model="shiftEdit.allRoles"
+                                type="checkbox"
+                            />
+                            Für alle Rollen freigeben
+                        </label>
+                        <p
+                            v-if="shiftEdit.allRoles"
+                            class="muted permission-hint"
+                        >
+                            Alle Mitarbeitenden dürfen diese Schicht übernehmen,
+                            sofern ihre weiteren Regeln es erlauben.
+                        </p>
+                        <template v-else>
+                            <p class="muted permission-hint">
+                                Mindestens eine Rolle auswählen. Eine passende
+                                Rolle genügt; bei Kombinationen muss jede
+                                Partnerschicht freigegeben sein.
+                            </p>
+                            <div class="permission-options">
+                                <label
+                                    v-for="role in state.roles"
+                                    :key="role.id"
+                                    class="permission-option"
+                                >
+                                    <input
+                                        v-model="shiftEdit.roleIds"
+                                        type="checkbox"
+                                        :value="role.id"
+                                    />
+                                    <span>{{ role.name }}</span>
+                                </label>
+                            </div>
+                        </template>
+                    </fieldset>
+                    <div class="button-row">
+                        <button
+                            class="button primary"
+                            type="button"
+                            @click="upsertShift(shiftEdit)"
+                        >
+                            Speichern</button
+                        ><button
+                            class="button secondary"
+                            type="button"
+                            @click="shiftEdit = null"
+                        >
+                            Abbrechen
+                        </button>
+                    </div>
+                </div>
+            </section>
+            <section v-else class="content">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">Abdeckung</p>
+                        <h1>Regelmatrix</h1>
+                        <p class="muted">
+                            Wochenregeln beziehen sich nur auf die sichtbaren
+                            ISO-Wochentage dieses Monats.
+                        </p>
+                    </div>
+                    <button
+                        class="button primary"
+                        type="button"
+                        @click="newRule"
+                    >
+                        + Regel
+                    </button>
+                </div>
+                <ConstraintRuleList
+                    :rules="state.rules"
+                    :roles="state.roles"
+                    :shifts="state.shifts"
+                    @edit="editRule"
+                    @remove="deleteRule"
+                />
+                <div class="template-row">
+                    <button
+                        class="button secondary"
+                        type="button"
+                        @click="template('exact')"
+                    >
+                        Vorlage: täglich exakt 3 Personen</button
+                    ><button
+                        class="button secondary"
+                        type="button"
+                        @click="template('role')"
+                    >
+                        Vorlage: täglich mindestens 1 Rolle</button
+                    ><button
+                        class="button secondary"
+                        type="button"
+                        @click="template('management')"
+                    >
+                        Vorlage: wöchentlich 2 Management-Schichten
+                    </button>
+                </div>
+                <div v-if="ruleEdit" class="editor-card">
+                    <h2>Regel</h2>
+                    <p class="muted">
+                        Rollen und Schichten innerhalb eines Filters gelten als
+                        ODER; mehrere Regeln gelten gemeinsam. Leere Filter
+                        bedeuten alle. Exakte Mengen: Minimum = Maximum. Bei der
+                        Verwaltungsvorlage bitte Rolle und Schicht auswählen.
+                    </p>
+                    <div class="form-grid">
+                        <label>Name<input v-model="ruleEdit.name" /></label
+                        ><label
+                            >Zeitraum<select v-model="ruleEdit.scope">
+                                <option value="day">Tag</option>
+                                <option value="week">Woche (ISO)</option>
+                                <option value="month">Monat</option>
+                            </select></label
+                        ><label
+                            >Messgröße<select v-model="ruleEdit.metric">
+                                <option value="employees">Mitarbeitende</option>
+                                <option value="assignments">Zuweisungen</option>
+                            </select></label
+                        ><label
+                            >Minimum (optional)<input
+                                :value="ruleEdit.min"
+                                @input="ruleEdit.min = nullableInput($event)"
+                                type="number"
+                                min="0" /></label
+                        ><label
+                            >Maximum (optional)<input
+                                :value="ruleEdit.max"
+                                @input="ruleEdit.max = nullableInput($event)"
+                                type="number"
+                                min="0" /></label
+                        ><label
+                            >Konkrete Daten (optional, YYYY-MM-DD mit
+                            Komma)<input
+                                :value="ruleEdit.dates.join(', ')"
+                                @input="
+                                    ruleEdit.dates = (
+                                        $event.target as HTMLInputElement
+                                    ).value
+                                        .split(',')
+                                        .map((item) => item.trim())
+                                        .filter(Boolean)
+                                " /></label
+                        ><label class="check"
+                            ><input
+                                v-model="ruleEdit.enabled"
+                                type="checkbox"
+                            />
+                            Aktiv</label
+                        ><label
+                            >Rollenfilter<select
+                                v-model="ruleEdit.roleIds"
+                                multiple
+                            >
+                                <option
+                                    v-for="role in state.roles"
+                                    :key="role.id"
+                                    :value="role.id"
+                                >
+                                    {{ role.name }}
+                                </option>
+                            </select></label
+                        ><label
+                            >Schichtfilter<select
+                                v-model="ruleEdit.shiftIds"
+                                multiple
+                            >
+                                <option
+                                    v-for="shift in state.shifts"
+                                    :key="shift.id"
+                                    :value="shift.id"
+                                >
+                                    {{ shift.code }} – {{ shift.name }}
+                                </option>
+                            </select></label
+                        >
+                    </div>
+                    <div class="weekday-row">
+                        <label v-for="day in 7" :key="day" class="check"
+                            ><input
+                                v-model="ruleEdit.weekdays"
+                                type="checkbox"
+                                :value="day"
+                            />{{
+                                ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][
+                                    day - 1
+                                ]
+                            }}</label
+                        >
+                    </div>
+                    <div class="button-row">
+                        <button
+                            class="button primary"
+                            type="button"
+                            @click="upsertRule(ruleEdit)"
+                        >
+                            Speichern</button
+                        ><button
+                            class="button secondary"
+                            type="button"
+                            @click="ruleEdit = null"
+                        >
+                            Abbrechen
+                        </button>
+                    </div>
+                </div>
+            </section>
+        </fieldset>
+    </main>
+</template>

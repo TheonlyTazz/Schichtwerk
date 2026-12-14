@@ -1,0 +1,50 @@
+# Rollen, Schichten und Regelmatrix
+
+## Frischer Start
+
+Es gibt keine alte Belegschaft, keinen alten Dienstplan und keine historischen Referenzmonate mehr. Die fünf anfänglichen Rollen sind lediglich editierbare Bezeichnungen. Mitarbeitende, Schichten und Regeln werden selbst angelegt. Eine leere Planung ist ein gültiger Zustand; positive Anforderungen ohne Mitarbeitende ergeben einen erklärten Konflikt.
+
+## Rollen und persönliche Regeln
+
+Eine Person kann mehrere Rollen haben. Rollen besitzen Grenzen für Arbeitstage in Folge, Arbeitstage pro ISO-Woche, Arbeitsminuten pro sichtbarer ISO-Woche und erlaubte Wochentage. Persönliche Grenzen wirken zusätzlich. Bei mehreren Obergrenzen gilt die kleinste; Wochentage müssen in allen erlaubten Mengen liegen. Eine ausdrücklich leere Wochentagsmenge bedeutet keine Verfügbarkeit. Persönlich gesperrte Daten verhindern jeden Arbeitseinsatz an diesem Datum.
+
+## Schichten
+
+Schichten haben ein Kürzel, eine Bezeichnung, Beginn, Ende und Pausenminuten. Die Arbeitszeit wird daraus in ganzen Minuten berechnet. Ein Ende vor dem Beginn bedeutet Folgetag; identischer Beginn und Ende ist ungültig. Pausen müssen kürzer als die Schicht sein. Die Freigabe gilt entweder für alle Rollen oder für Mitarbeitende mit mindestens einer ausgewählten Rolle.
+
+Mehrere unterschiedliche Schichten an einem Tag sind zulässig, sofern sie sich nicht überschneiden und die Tagesgrenze eingehalten wird. Aneinandergrenzende Intervalle sind überschneidungsfrei. Die globale Ruhezeit gilt zwischen verschiedenen Arbeitstagen, nicht zwischen zwei Teilschichten desselben Tages. Überschneidungen über Mitternacht bleiben verboten.
+
+## Tages-, Wochen- und Monatsregeln
+
+Eine Regel enthält einen Zeitraum, eine Zählweise, einen Mindest- und/oder Höchstwert und optionale Rollen- und Schichtfilter. Für exakte Besetzung werden Mindest- und Höchstwert gleich gesetzt.
+
+- **Mitarbeitende zählen:** Jede passende Person wird innerhalb des Regelzeitraums höchstens einmal gezählt, auch bei mehreren Rollen oder Schichten.
+- **Schichteinsätze zählen:** Jeder passende Einsatz zählt. Damit sind etwa zwei Verwaltungseinsätze pro Woche formulierbar.
+- Rollenfilter: Personen mit mindestens einer ausgewählten Rolle. Schichtfilter: einer der ausgewählten Schichttypen. Leere Filter bedeuten alle. Zwischen Rollen- und Schichtfilter gilt UND.
+- Mehrere Regeln gelten gleichzeitig. Ein Einsatz darf mehrere passende Regeln erfüllen; innerhalb einer Personenzählung wird er nie mehrfach gezählt.
+- Wochentage und optionale konkrete Daten begrenzen die passenden Tage. Wochen sind ISO-Wochen von Montag bis Sonntag. Am Monatsrand zählen nur die sichtbaren Monatstage; solche Wochen sind unvollständig und werden entsprechend gekennzeichnet. Es gibt keine Zertifizierung vollständiger monatsübergreifender Grenzen.
+
+Beispiele: täglich genau 3 Personen; täglich mindestens 1 Person einer Betriebsleitungsrolle; wöchentlich mindestens 2 Einsätze der Schicht Verwaltung für eine ausgewählte Rolle; monatlich höchstens 10 bestimmte Schichteinsätze.
+
+## Planen
+
+Die Standardeinstellung minimiert Arbeitsminuten bei erfüllten harten Regeln. Ein optionales Sollziel nähert individuell eingetragenen Monatszielen an. Sollwerte werden nicht automatisch gesetzt oder verändert. Verbindlich sind die konfigurierten Mengen, Verfügbarkeiten, Rollenfreigaben, Arbeitszeitgrenzen und Sperren. Kein Mindestpersonal wird aus früheren Daten oder einer Küchenvorlage abgeleitet.
+
+Manuelle Änderungen können einen konfliktbehafteten Entwurf erzeugen. Die Konfliktanzeige erklärt verletzte Regeln. Gesperrte Einsätze werden vom Optimierer erhalten; widersprüchliche Sperren führen zu einer Fehlermeldung. Bestehende neue Planungen anderer Monate bleiben bei einer Optimierung erhalten.
+
+Globale Mitarbeiterregeln: maximal 11 Arbeitstage in Folge als editierbare gemeinsame Grenze. Rollen und persönliche Grenzen dürfen diese nur verschärfen. Schema 3 ergänzt diese Einstellung; bestehende Matrix-Daten aus Schema 2 werden validiert und ohne Verlust übernommen. Der Browser-Schlüssel bleibt unverändert. Prüfung am Monatsrand weiterhin auf sichtbare Tage beschränkt.
+
+
+## Planzeilen und Schichtkombinationen (Schema 4)
+
+Jede Schicht hat einen frei benennbaren Bereich (`planRow`). Pro Person entstehen beliebig viele Planzeilen aus ihren rollenberechtigten Schichten, z. B. Verwaltung und Operativ. Die Person bleibt ein Datensatz: Kopfzahlen, Tages-/Wochenstunden, Folgetage, Ruhezeiten und Vertragsziel werden ueber alle Zeilen gemeinsam geprueft. Bestehende Einsaetze bleiben sichtbar, auch wenn ihre Rollenfreigabe spaeter entfaellt.
+
+`companionShiftIds` verknuepft Schichten gegenseitig: beide muessen fuer dieselbe Person am selben Startdatum geplant werden. Verkettete Gruppen mit mehr als zwei Schichten sind moeglich. Der Editor pflegt die Gegenrichtung automatisch. Die manuelle Planung fuegt die gesamte Gruppe hinzu bzw. entfernt sie; jede betroffene Sperre verhindert das Entfernen. Der Optimierer erzwingt die Verknuepfung und alle Rollen-/Zeitregeln gleichzeitig. Unmoegliche Kombinationen werden nicht still aufgeloest. Ein Bereich ist eine Darstellung, keine zusaetzliche Person oder Qualifikation.
+
+Vorhandene Matrix-Daten der Versionen 2 und 3 werden ausdruecklich nach Schema 4 uebernommen: bestehende Schichten erhalten den Bereich Allgemein und keine Verknuepfung. Es werden keine fachlichen Kombinationen aus Kuerzeln geraten. Der Browser-Speicherschluessel bleibt unveraendert. Neue Schichten und Links werden im aktuellen Browser gespeichert; keine Datenbankaenderung.
+
+## Wochenstunden als Vertragsziel (Schema 5)
+
+Die Eingabe erfolgt als Dezimalstunden pro Woche (`weeklyTargetMinutes` intern in ganzen Minuten). Bestehende Zahlen bleiben auf ausdruecklichen Nutzerwunsch unveraendert: aus 38,5 im bisherigen Monatsfeld werden 38,5 Wochenstunden. Die validierte Uebernahme aus Schema 2/3/4 benennt `targetMinutes` um und behaelt alle anderen Daten bei.
+
+Fuer den Monatsoptimierer wird das weiche Soll aus Wochenminuten mal Kalendertagen geteilt durch sieben abgeleitet und auf ganze Minuten gerundet. Beispiel: 38,5 Std./Woche ergeben im Dezember 2026 170,5 Std. und im Februar 2027 154 Std. Ein Monatswechsel berechnet das Soll neu; der Wochenvertrag bleibt gleich. Dies ist ein durchschnittliches Wochenziel, keine verbindliche gleiche Stundenzahl fuer jede ISO-Woche. Bestehende Wochenhoechstgrenzen bleiben eigenstaendige harte Regeln. Das Ziel wirkt im Modus Vertragsziele; der Modus Bedarf minimiert weiterhin Arbeitszeit ohne Auffuellen auf Vertragsstunden.

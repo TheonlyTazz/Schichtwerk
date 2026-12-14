@@ -1,0 +1,557 @@
+import { computed, onMounted, ref, toRaw } from "vue";
+import {
+    allowedForEmployee,
+    companionGroup,
+    checkAssignments,
+    daysInMonth,
+} from "../domain/constraints";
+import { createEmptyPlanner, loadPlanner, savePlanner } from "../domain/state";
+import { validatePlanner } from "../domain/validation";
+import type {
+    CoverageRule,
+    Employee,
+    Assignment,
+    EmployeeConstraints,
+    PlannerState,
+    Role,
+    Shift,
+} from "../domain/types";
+
+type Tab = "schedule" | "employees" | "roles" | "shifts" | "rules";
+const clone = <T>(value: T): T => structuredClone(toRaw(value));
+const makeId = (): string => crypto.randomUUID();
+const blankConstraints = (): EmployeeConstraints => ({
+    maxConsecutiveDays: null,
+    maxDaysPerWeek: null,
+    maxMinutesPerWeek: null,
+    allowedWeekdays: [1, 2, 3, 4, 5, 6, 7],
+});
+
+export function usePlanner() {
+    const state = ref<PlannerState>(createEmptyPlanner());
+    const tab = ref<Tab>("schedule");
+    const notice = ref("");
+    const error = ref("");
+    const loadError = ref("");
+    const optimizing = ref(false);
+    const fileInput = ref<HTMLInputElement | null>(null);
+    const roleEdit = ref<Role | null>(null);
+    const employeeEdit = ref<Employee | null>(null);
+    const shiftEdit = ref<Shift | null>(null);
+    const ruleEdit = ref<CoverageRule | null>(null);
+    const managementTemplate = ref(false);
+    const dateList = computed(() => daysInMonth(state.value.month));
+    const issues = computed(() => checkAssignments(state.value));
+    const roleById = (id: string): Role | undefined =>
+        state.value.roles.find((role) => role.id === id);
+
+    function commit(change: (draft: PlannerState) => void): boolean {
+        if (loadError.value) {
+            error.value =
+                "Die gespeicherten Daten müssen zuerst wiederhergestellt werden.";
+            return false;
+        }
+        try {
+            const draft = clone(state.value);
+            change(draft);
+            const valid = validatePlanner(draft);
+            savePlanner(valid);
+            state.value = valid;
+            notice.value = "Entwurf gespeichert";
+            error.value = "";
+            return true;
+        } catch (reason: unknown) {
+            error.value =
+                reason instanceof Error
+                    ? reason.message
+                    : "Speichern fehlgeschlagen";
+            return false;
+        }
+    }
+    function nullableInput(event: Event): number | null {
+        if (!(event.target instanceof HTMLInputElement))
+            throw new Error("Ungültiges Eingabefeld");
+        return event.target.value === "" ? null : event.target.valueAsNumber;
+    }
+    function setConsecutiveDays(event: Event): void {
+        if (!(event.target instanceof HTMLInputElement))
+            throw new Error("Ungültiges Eingabefeld");
+        if (
+            !commit((draft) => {
+                draft.settings.maxConsecutiveDays =
+                    nullableInput(event) ?? Number.NaN;
+            })
+        ) {
+            event.target.value = String(
+                state.value.settings.maxConsecutiveDays,
+            );
+        }
+    }
+    function setSetting(
+        field: "minRestMinutes" | "maxMinutesPerDay",
+        event: Event,
+    ): void {
+        if (
+            !commit((draft) => {
+                const value = nullableInput(event);
+                draft.settings[field] =
+                    value === null ? Number.NaN : Math.round(value * 60);
+            }) &&
+            event.target instanceof HTMLInputElement
+        )
+            event.target.value = String(state.value.settings[field] / 60);
+    }
+    function setObjective(event: Event): void {
+        if (!(event.target instanceof HTMLSelectElement)) return;
+        const value = event.target.value;
+        if (value !== "demand" && value !== "targets") {
+            error.value = "Ungültiges Planungsziel";
+            return;
+        }
+        commit((draft) => {
+            draft.settings.objective = value;
+        });
+    }
+    function addAssignment(
+        employeeId: string,
+        date: string,
+        shiftId: string,
+    ): void {
+        const employee = state.value.employees.find(
+            (item) => item.id === employeeId,
+        );
+        const group = companionGroup(shiftId, state.value.shifts);
+        if (
+            !employee ||
+            group.some((shift) => !allowedForEmployee(shift, employee))
+        ) {
+            error.value =
+                "Person ist nicht fuer alle Schichten der Kombination freigegeben.";
+            return;
+        }
+        commit((draft) => {
+            for (const shift of group) {
+                if (
+                    !draft.assignments.some(
+                        (item) =>
+                            item.employeeId === employeeId &&
+                            item.date === date &&
+                            item.shiftId === shift.id,
+                    )
+                ) {
+                    draft.assignments.push({
+                        id: makeId(),
+                        employeeId,
+                        date,
+                        shiftId: shift.id,
+                        locked: false,
+                    });
+                }
+            }
+        });
+    }
+    function removeAssignment(id: string): void {
+        const original = state.value.assignments.find((item) => item.id === id);
+        if (!original) throw new Error("Einsatz nicht gefunden");
+        const groupIds = new Set(
+            companionGroup(original.shiftId, state.value.shifts).map(
+                (shift) => shift.id,
+            ),
+        );
+        const matching = (item: Assignment): boolean =>
+            item.employeeId === original.employeeId &&
+            item.date === original.date &&
+            groupIds.has(item.shiftId);
+        if (
+            state.value.assignments.some(
+                (item) => matching(item) && item.locked,
+            )
+        ) {
+            error.value =
+                "Gesperrte Einsaetze der Kombination zuerst entsperren.";
+            return;
+        }
+        commit((draft) => {
+            draft.assignments = draft.assignments.filter(
+                (item) => !matching(item),
+            );
+        });
+    }
+    function toggleLock(id: string): void {
+        commit((draft) => {
+            const item = draft.assignments.find((item) => item.id === id);
+            if (!item) throw new Error("Einsatz nicht gefunden");
+            item.locked = !item.locked;
+        });
+    }
+    function updateMonth(value: string): void {
+        commit((draft) => {
+            draft.month = value;
+        });
+    }
+    function upsertRole(item: Role): void {
+        if (
+            commit((draft) => {
+                const value = clone(item);
+                const i = draft.roles.findIndex((row) => row.id === value.id);
+                if (i < 0) draft.roles.push(value);
+                else draft.roles[i] = value;
+            })
+        )
+            roleEdit.value = null;
+    }
+    function upsertEmployee(item: Employee): void {
+        if (
+            commit((draft) => {
+                const value = clone(item);
+                const i = draft.employees.findIndex(
+                    (row) => row.id === value.id,
+                );
+                if (i < 0) draft.employees.push(value);
+                else draft.employees[i] = value;
+            })
+        )
+            employeeEdit.value = null;
+    }
+    function upsertShift(item: Shift): void {
+        if (
+            commit((draft) => {
+                const value = clone(item);
+                for (const other of draft.shifts) {
+                    if (other.id === value.id) continue;
+                    other.companionShiftIds = other.companionShiftIds.filter(
+                        (id) => id !== value.id,
+                    );
+                    if (value.companionShiftIds.includes(other.id))
+                        other.companionShiftIds.push(value.id);
+                }
+                const i = draft.shifts.findIndex((row) => row.id === value.id);
+                if (i < 0) draft.shifts.push(value);
+                else draft.shifts[i] = value;
+            })
+        )
+            shiftEdit.value = null;
+    }
+    function upsertRule(item: CoverageRule): void {
+        if (
+            managementTemplate.value &&
+            (!item.roleIds.length || !item.shiftIds.length)
+        ) {
+            error.value =
+                "Bitte für die Verwaltungsvorlage Rolle und Schicht auswählen.";
+            return;
+        }
+        if (
+            commit((draft) => {
+                const value = clone(item);
+                const i = draft.rules.findIndex((row) => row.id === value.id);
+                if (i < 0) draft.rules.push(value);
+                else draft.rules[i] = value;
+            })
+        ) {
+            ruleEdit.value = null;
+            managementTemplate.value = false;
+        }
+    }
+    function deleteRole(item: Role): void {
+        if (
+            state.value.employees.some((row) =>
+                row.roleIds.includes(item.id),
+            ) ||
+            state.value.shifts.some((row) => row.roleIds.includes(item.id)) ||
+            state.value.rules.some((row) => row.roleIds.includes(item.id))
+        ) {
+            error.value =
+                "Die Rolle wird noch von Personen, Schichten oder Regeln verwendet.";
+            return;
+        }
+        commit((draft) => {
+            draft.roles = draft.roles.filter((row) => row.id !== item.id);
+        });
+    }
+    function deleteEmployee(item: Employee): void {
+        if (state.value.assignments.some((row) => row.employeeId === item.id)) {
+            error.value = "Person hat noch Einsätze. Zuerst diese entfernen.";
+            return;
+        }
+        commit((draft) => {
+            draft.employees = draft.employees.filter(
+                (row) => row.id !== item.id,
+            );
+        });
+    }
+    function deleteShift(item: Shift): void {
+        if (
+            state.value.assignments.some((row) => row.shiftId === item.id) ||
+            state.value.rules.some((row) => row.shiftIds.includes(item.id))
+        ) {
+            error.value =
+                "Schicht wird noch von Einsätzen oder Regeln verwendet.";
+            return;
+        }
+        commit((draft) => {
+            draft.shifts = draft.shifts.filter((row) => row.id !== item.id);
+            for (const shift of draft.shifts)
+                shift.companionShiftIds = shift.companionShiftIds.filter(
+                    (id) => id !== item.id,
+                );
+        });
+    }
+    function deleteRule(item: CoverageRule): void {
+        commit((draft) => {
+            draft.rules = draft.rules.filter((row) => row.id !== item.id);
+        });
+    }
+    function newRole(): void {
+        roleEdit.value = {
+            id: makeId(),
+            name: "",
+            constraints: blankConstraints(),
+        };
+    }
+    function newEmployee(): void {
+        employeeEdit.value = {
+            id: makeId(),
+            name: "",
+            roleIds: [],
+            active: true,
+            weeklyTargetMinutes: null,
+            constraints: blankConstraints(),
+            unavailableDates: [],
+        };
+    }
+    function newShift(): void {
+        shiftEdit.value = {
+            id: makeId(),
+            code: "",
+            planRow: "Operativ",
+            companionShiftIds: [],
+            name: "",
+            start: "06:00",
+            end: "14:00",
+            breakMinutes: 30,
+            allRoles: true,
+            roleIds: [],
+        };
+    }
+    function newRule(): void {
+        managementTemplate.value = false;
+        ruleEdit.value = {
+            id: makeId(),
+            name: "",
+            enabled: true,
+            scope: "day",
+            metric: "employees",
+            min: 1,
+            max: null,
+            roleIds: [],
+            shiftIds: [],
+            weekdays: [1, 2, 3, 4, 5, 6, 7],
+            dates: [],
+        };
+    }
+    function editRule(item: CoverageRule): void {
+        managementTemplate.value = false;
+        ruleEdit.value = clone(item);
+    }
+    function template(kind: "exact" | "role" | "management"): void {
+        newRule();
+        const draft = ruleEdit.value;
+        if (!draft) return;
+        draft.name =
+            kind === "exact"
+                ? "Täglich exakt 3 Personen"
+                : kind === "role"
+                  ? "Täglich mindestens 1 Rolle"
+                  : "Wöchentlich mindestens 2 Verwaltungsschichten";
+        draft.scope = kind === "management" ? "week" : "day";
+        draft.metric = kind === "management" ? "assignments" : "employees";
+        draft.min = kind === "exact" ? 3 : kind === "management" ? 2 : 1;
+        draft.max = kind === "exact" ? 3 : null;
+        if (kind === "role" && state.value.roles[0])
+            draft.roleIds = [state.value.roles[0].id];
+        managementTemplate.value = kind === "management";
+        tab.value = "rules";
+    }
+    async function optimize(): Promise<void> {
+        if (optimizing.value || loadError.value) return;
+        const snapshot = clone(state.value);
+        const fingerprint = JSON.stringify(snapshot);
+        optimizing.value = true;
+        error.value = "";
+        try {
+            const response = await fetch("/api/matrix/optimize", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: fingerprint,
+            });
+            const payload: unknown = await response.json();
+            if (typeof payload !== "object" || payload === null)
+                throw new Error("Ungültige Serverantwort");
+            const result = payload as Record<string, unknown>;
+            if (!response.ok)
+                throw new Error(
+                    typeof result.error === "string"
+                        ? result.error
+                        : "Optimierung fehlgeschlagen",
+                );
+            if (result.status === "infeasible")
+                throw new Error(
+                    typeof result.message === "string"
+                        ? result.message
+                        : "Die Regeln sind gemeinsam nicht erfüllbar.",
+                );
+            if (
+                !["optimal", "feasible", "empty"].includes(
+                    String(result.status),
+                ) ||
+                !Array.isArray(result.assignments)
+            )
+                throw new Error("Ungültige Solverantwort");
+            if (JSON.stringify(state.value) !== fingerprint)
+                throw new Error(
+                    "Der Entwurf wurde inzwischen geändert. Ergebnis bitte neu berechnen.",
+                );
+            const proposed: unknown[] = result.assignments;
+            const validated = validatePlanner({
+                ...snapshot,
+                assignments: proposed,
+            });
+            if (
+                validated.assignments.some(
+                    (item) => !item.date.startsWith(`${snapshot.month}-`),
+                )
+            )
+                throw new Error(
+                    "Solverantwort liegt außerhalb des sichtbaren Monats",
+                );
+            const locks = snapshot.assignments.filter(
+                (item) =>
+                    item.locked && item.date.startsWith(`${snapshot.month}-`),
+            );
+            for (const original of locks)
+                if (
+                    !validated.assignments.some(
+                        (item) =>
+                            item.id === original.id &&
+                            item.employeeId === original.employeeId &&
+                            item.shiftId === original.shiftId &&
+                            item.date === original.date &&
+                            item.locked,
+                    )
+                )
+                    throw new Error(
+                        "Solverantwort verändert einen gesperrten Einsatz",
+                    );
+            const candidate = validatePlanner({
+                ...snapshot,
+                assignments: [
+                    ...snapshot.assignments.filter(
+                        (item) => !item.date.startsWith(`${snapshot.month}-`),
+                    ),
+                    ...validated.assignments,
+                ],
+            });
+            const issue = checkAssignments(candidate).find(
+                (item) => item.severity === "error",
+            );
+            if (issue) throw new Error(`Ergebnis abgelehnt: ${issue.message}`);
+            savePlanner(candidate);
+            state.value = candidate;
+            notice.value =
+                typeof result.message === "string"
+                    ? result.message
+                    : "Optimierter Plan übernommen.";
+        } catch (reason: unknown) {
+            error.value =
+                reason instanceof Error
+                    ? reason.message
+                    : "Netzwerkfehler bei der Optimierung";
+        } finally {
+            optimizing.value = false;
+        }
+    }
+    function exportJson(): void {
+        const blob = new Blob([JSON.stringify(state.value, null, 2)], {
+            type: "application/json",
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `schichtwerk-${state.value.month}.json`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    async function importJson(event: Event): Promise<void> {
+        if (!(event.target instanceof HTMLInputElement)) return;
+        const input = event.target;
+        const file = input.files?.[0];
+        if (!file) return;
+        try {
+            const parsed: unknown = JSON.parse(await file.text());
+            const candidate = validatePlanner(parsed);
+            savePlanner(candidate);
+            state.value = candidate;
+            notice.value = "Neuen Plan importiert";
+            error.value = "";
+        } catch (reason: unknown) {
+            error.value =
+                reason instanceof Error
+                    ? reason.message
+                    : "Ungültige JSON-Datei";
+        }
+        input.value = "";
+    }
+    onMounted(() => {
+        try {
+            state.value = loadPlanner();
+        } catch (reason: unknown) {
+            loadError.value =
+                reason instanceof Error
+                    ? reason.message
+                    : "Gespeicherte Daten konnten nicht geladen werden";
+        }
+    });
+    return {
+        state,
+        tab,
+        notice,
+        error,
+        loadError,
+        optimizing,
+        fileInput,
+        roleEdit,
+        employeeEdit,
+        shiftEdit,
+        ruleEdit,
+        dateList,
+        issues,
+        roleById,
+        clone,
+        nullableInput,
+        setSetting,
+        setConsecutiveDays,
+        setObjective,
+        addAssignment,
+        removeAssignment,
+        toggleLock,
+        updateMonth,
+        upsertRole,
+        upsertEmployee,
+        upsertShift,
+        upsertRule,
+        deleteRole,
+        deleteEmployee,
+        deleteShift,
+        deleteRule,
+        newRole,
+        newEmployee,
+        newShift,
+        newRule,
+        editRule,
+        template,
+        optimize,
+        exportJson,
+        importJson,
+    };
+}

@@ -1,0 +1,20 @@
+# Allow only the new application and container definitions into builds.
+**
+!application/
+!application/**
+!docker/
+!docker/**
+!matrix_solver.py
+application/.env
+application/.env.*
+application/vendor/
+application/node_modules/
+application/.git/
+application/public/build/
+application/public/hot
+application/storage/**
+!application/storage/**/
+!application/storage/**/.gitignore
+application/bootstrap/cache/*.php
+**/*.log
+**/__pycache__/
