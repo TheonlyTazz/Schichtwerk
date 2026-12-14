@@ -526,3 +526,67 @@ button:focus-visible {
         position: static;
     }
 }
+
+.leave-intro {
+    color: #607168;
+    font-size: 13px;
+    line-height: 1.6;
+    max-width: 1000px;
+}
+.leave-grid td {
+    min-width: 28px;
+    text-align: center;
+    font-size: 11px;
+}
+.leave-grid .leave-approved {
+    background: #e5f1e8;
+    color: #215440;
+    font-weight: 650;
+}
+.leave-grid .leave-pending {
+    box-shadow: inset 0 -3px #dca642;
+}
+.leave-request {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 16px 0;
+    border-top: 1px solid #e7ebe5;
+}
+.leave-request h3 {
+    margin: 0 0 6px;
+    font-size: 15px;
+}
+.leave-request p {
+    margin: 4px 0;
+    font-size: 13px;
+}
+.leave-status {
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: #f0f1eb;
+}
+.leave-status.approved {
+    color: #215440;
+    background: #e5f1e8;
+}
+.leave-status.pending {
+    color: #8c631d;
+    background: #fbf1d9;
+}
+.leave-conflict {
+    color: #9c3e30;
+}
+.assignment-grid .unavailable {
+    background: #edf2eb;
+}
+.absence-badge {
+    display: block;
+    color: #607168;
+    margin-bottom: 4px;
+}
+
+.goal-input, .leave-status-filter { display: flex; flex-direction: column; gap: 6px; max-width: 320px; font-size: 13px; color: #607168; }
+.goal-input input, .leave-status-filter select { border: 1px solid #cad4cb; border-radius: 6px; padding: 9px; min-height: 38px; background: #fff; color: #1d3d31; }

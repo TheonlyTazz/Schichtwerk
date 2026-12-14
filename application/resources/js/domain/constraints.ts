@@ -1,3 +1,4 @@
+import { effectiveUnavailableDates } from "./leave";
 import type {
     Assignment,
     Employee,
@@ -134,6 +135,7 @@ export function checkAssignments(
     const employeeById = new Map(state.employees.map((e) => [e.id, e])),
         shiftById = new Map(state.shifts.map((s) => [s.id, s]));
     const monthDays = new Set(daysInMonth(state.month));
+    const unavailableByEmployee = new Map(state.employees.map(employee => [employee.id, new Set(effectiveUnavailableDates(employee, state.leaveRequests))]));
     const visible = assignments.filter((a) => monthDays.has(a.date));
     if (assignments.some((a) => !monthDays.has(a.date)))
         issues.push({
@@ -188,7 +190,9 @@ export function checkAssignments(
                 employeeId: a.employeeId,
                 date: a.date,
             });
-        if (employee.unavailableDates.includes(a.date))
+        if (
+            unavailableByEmployee.get(employee.id)?.has(a.date)
+        )
             issues.push({
                 severity: "error",
                 message: "Employee is unavailable on this date",

@@ -1,7 +1,13 @@
 <script setup lang="ts">
+import { effectiveUnavailableDates } from "../../domain/leave";
 import { computed } from "vue";
 import { employeeHourTotals } from "../../domain/hourTotals";
-import type { Assignment, Employee, Shift } from "../../domain/types";
+import type {
+    Assignment,
+    Employee,
+    Shift,
+    LeaveRequest,
+} from "../../domain/types";
 import {
     allowedForEmployee,
     companionGroup,
@@ -10,6 +16,7 @@ import {
 
 const props = defineProps<{
     month: string;
+    leaveRequests: LeaveRequest[];
     employees: Employee[];
     shifts: Shift[];
     dates: string[];
@@ -22,6 +29,12 @@ const emit = defineEmits<{
     toggleLock: [assignmentId: string];
 }>();
 
+const unavailableByEmployee = computed(() => new Map(props.employees.map(employee => [employee.id, new Set(effectiveUnavailableDates(employee, props.leaveRequests))])));
+function isUnavailable(employee: Employee, date: string): boolean {
+    const unavailable = unavailableByEmployee.value.get(employee.id);
+    if (!unavailable) throw new Error("Unbekannte Person in der Abwesenheitspruefung");
+    return unavailable.has(date);
+}
 const rows = computed(() =>
     props.employees.flatMap((employee) => {
         const labels = planningRows(employee, props.shifts, props.assignments);
@@ -143,7 +156,15 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                         v-for="date in dates"
                         :key="date"
                         class="assignment-cell"
+                        :class="{
+                            unavailable: isUnavailable(entry.employee, date),
+                        }"
                     >
+                        <small
+                            v-if="isUnavailable(entry.employee, date)"
+                            class="absence-badge"
+                            >Abw.</small
+                        >
                         <div
                             v-for="assignment in forCell(
                                 entry.employee.id,
@@ -175,7 +196,10 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                             </button>
                         </div>
                         <select
-                            :disabled="!entry.employee.active"
+                            :disabled="
+                                !entry.employee.active ||
+                                isUnavailable(entry.employee, date)
+                            "
                             aria-label="Dienst hinzufügen"
                             @change="
                                 (event) => {

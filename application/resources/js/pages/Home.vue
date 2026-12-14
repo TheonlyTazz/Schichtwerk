@@ -4,6 +4,7 @@ import { weeklyWorkdayGoals } from "../domain/goals";
 import { validatePlanner } from "../domain/validation";
 import { monthlyTargetMinutes } from "../domain/targets";
 import { Head } from "@inertiajs/vue3";
+import LeavePlanner from "../components/matrix/LeavePlanner.vue";
 import AssignmentGrid from "../components/matrix/AssignmentGrid.vue";
 import ConstraintRuleList from "../components/matrix/ConstraintRuleList.vue";
 import { usePlanner } from "../composables/usePlanner";
@@ -38,6 +39,8 @@ const {
     upsertRule,
     deleteRole,
     deleteEmployee,
+    createLeaveRequest,
+    setLeaveStatus,
     deleteShift,
     deleteRule,
     newRole,
@@ -144,6 +147,7 @@ function addAbsence(): void {
                         ['roles', 'Rollen'],
                         ['shifts', 'Schichten'],
                         ['rules', 'Regelmatrix'],
+                        ['leave', 'Urlaub & Wunschfrei'],
                     ] as const"
                     :key="item[0]"
                     :class="{ active: tab === item[0] }"
@@ -197,6 +201,7 @@ function addAbsence(): void {
                     :shifts="state.shifts"
                     :dates="dateList"
                     :assignments="state.assignments"
+                    :leave-requests="state.leaveRequests"
                     @add="addAssignment"
                     @remove="removeAssignment"
                     @toggle-lock="toggleLock"
@@ -286,7 +291,7 @@ function addAbsence(): void {
                         gewählten Planungsziels verbessert; es erzeugt keine
                         zusätzlichen Stunden bei „Arbeitszeit minimieren“.
                     </p>
-                    <label class="field-label"
+                    <label class="field-label goal-input"
                         >Wunscharbeitstage pro Woche (optional)<input
                             type="number"
                             min="1"
@@ -887,6 +892,13 @@ function addAbsence(): void {
                         </button>
                     </div>
                 </div>
+            </section>
+            <section v-else-if="tab === 'leave'" class="content">
+                <LeavePlanner
+                    :state="state"
+                    @create="createLeaveRequest"
+                    @status="setLeaveStatus"
+                />
             </section>
             <section v-else class="content">
                 <div class="section-heading">

@@ -1,3 +1,4 @@
+import { effectiveUnavailableDates } from "../domain/leave";
 import { computed, onMounted, ref, toRaw } from "vue";
 import {
     allowedForEmployee,
@@ -11,13 +12,14 @@ import type {
     CoverageRule,
     Employee,
     Assignment,
+    LeaveRequest,
     EmployeeConstraints,
     PlannerState,
     Role,
     Shift,
 } from "../domain/types";
 
-type Tab = "schedule" | "employees" | "roles" | "shifts" | "rules";
+type Tab = "schedule" | "employees" | "roles" | "shifts" | "rules" | "leave";
 const clone = <T>(value: T): T => structuredClone(toRaw(value));
 const makeId = (): string => crypto.randomUUID();
 const blankConstraints = (): EmployeeConstraints => ({
@@ -133,6 +135,16 @@ export function usePlanner() {
         const employee = state.value.employees.find(
             (item) => item.id === employeeId,
         );
+        if (
+            employee &&
+            effectiveUnavailableDates(
+                employee,
+                state.value.leaveRequests,
+            ).includes(date)
+        ) {
+            error.value = "Die Person ist an diesem Tag abwesend.";
+            return;
+        }
         const group = companionGroup(shiftId, state.value.shifts);
         if (
             !employee ||
@@ -282,9 +294,33 @@ export function usePlanner() {
             draft.roles = draft.roles.filter((row) => row.id !== item.id);
         });
     }
+    function createLeaveRequest(
+        item: Pick<
+            LeaveRequest,
+            "employeeId" | "kind" | "startDate" | "endDate"
+        >,
+    ): void {
+        commit((draft) => {
+            draft.leaveRequests.push({
+                ...item,
+                id: makeId(),
+                status: "pending",
+            });
+        });
+    }
+    function setLeaveStatus(id: string, status: LeaveRequest["status"]): void {
+        commit((draft) => {
+            const item = draft.leaveRequests.find((item) => item.id === id);
+            if (!item) throw new Error("Anfrage nicht gefunden");
+            item.status = status;
+        });
+    }
     function deleteEmployee(item: Employee): void {
-        if (state.value.assignments.some((row) => row.employeeId === item.id)) {
-            error.value = "Person hat noch Einsätze. Zuerst diese entfernen.";
+        if (
+            state.value.assignments.some((row) => row.employeeId === item.id) ||
+            state.value.leaveRequests.some((row) => row.employeeId === item.id)
+        ) {
+            error.value = "Person hat noch Einsätze oder Abwesenheitsanfragen.";
             return;
         }
         commit((draft) => {
@@ -556,6 +592,8 @@ export function usePlanner() {
         upsertRule,
         deleteRole,
         deleteEmployee,
+        createLeaveRequest,
+        setLeaveStatus,
         deleteShift,
         deleteRule,
         newRole,

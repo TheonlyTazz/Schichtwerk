@@ -1,3 +1,4 @@
+import { effectiveUnavailableDates, requestDates } from "../application/resources/js/domain/leave";
 import { employeeHourTotals } from "../application/resources/js/domain/hourTotals";
 import { weeklyWorkdayGoals } from "../application/resources/js/domain/goals";
 import { monthlyTargetMinutes } from "../application/resources/js/domain/targets";
@@ -100,12 +101,13 @@ globalState.assignments.pop();
 assert(!checkAssignments(globalState).some(issue => issue.severity === 'error'), 'Eleven consecutive days allowed');
 const previous = JSON.parse(JSON.stringify(globalState)) as {schemaVersion: number; settings: Record<string, unknown>; employees: Record<string, unknown>[]; shifts: Record<string, unknown>[]};
 previous.schemaVersion = 2;
+delete (previous as Record<string,unknown>).leaveRequests;
 previous.employees.forEach(employee => {employee.targetMinutes = employee.weeklyTargetMinutes; delete employee.weeklyTargetMinutes;});
 previous.shifts.forEach(shift => {delete shift.planRow; delete shift.companionShiftIds;});
 delete previous.settings.maxConsecutiveDays;
 delete previous.settings.preferredDaysPerWeek;
 const upgraded = validatePlanner(previous);
-assert(upgraded.schemaVersion === 6 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
+assert(upgraded.schemaVersion === 7 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
 
 const combined = fixture();
 combined.shifts[0].companionShiftIds = ['afternoon'];
@@ -131,6 +133,7 @@ assert(monthlyTargetMinutes(0, '2026-12') === 0, 'Zero target remains zero');
 rejects(() => monthlyTargetMinutes(10, '2026-13'), 'Bad month rejected');
 const legacyWeekly = JSON.parse(JSON.stringify(fixture())) as {schemaVersion: number; settings: Record<string, unknown>; employees: Record<string, unknown>[]};
 legacyWeekly.schemaVersion = 4;
+delete (legacyWeekly as Record<string,unknown>).leaveRequests;
 delete legacyWeekly.settings.preferredDaysPerWeek;
 legacyWeekly.employees[0].targetMinutes = 2310;
 delete legacyWeekly.employees[0].weeklyTargetMinutes;
@@ -149,3 +152,16 @@ assert(totals.planned===240 && totals.target===2400 && totals.difference===-2160
 totalsState.settings.preferredDaysPerWeek=5;
 const workdays=weeklyWorkdayGoals(totalsState);
 assert(workdays.length===4 && workdays[0].actual===1 && workdays[0].target===5,'Two shifts count as one workday');
+
+const leaveState=fixture();
+leaveState.employees[0].unavailableDates=['2027-02-03'];
+leaveState.leaveRequests=[{id:'request',employeeId:leaveState.employees[0].id,kind:'vacation',status:'pending',startDate:'2027-01-31',endDate:'2027-02-02'}];
+assert(!effectiveUnavailableDates(leaveState.employees[0],leaveState.leaveRequests).includes('2027-02-01'),'Pending request does not block');
+leaveState.leaveRequests[0].status='approved';
+assert(effectiveUnavailableDates(leaveState.employees[0],leaveState.leaveRequests).length===4,'Approved cross-month dates combine with manual absence');
+leaveState.assignments=[assignment('morning')];
+assert(checkAssignments(validatePlanner(leaveState)).some(issue=>issue.severity==='error'),'Approved request conflicts with existing assignment');
+leaveState.leaveRequests[0].status='rejected';
+assert(effectiveUnavailableDates(leaveState.employees[0],leaveState.leaveRequests).join()==='2027-02-03','Rejection does not remove independent manual block');
+assert(requestDates('2028-02-28','2028-03-01').length===3,'Leap-day request range');
+rejects(()=>requestDates('2027-03-02','2027-03-01'),'Reverse request range rejected');

@@ -140,9 +140,9 @@ def _periods(rule: JsonMap, days: Sequence[str]) -> List[Tuple[str, List[str]]]:
 
 
 def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], JsonMap]:
-    _exact(state, ('schemaVersion','month','roles','employees','shifts','rules','assignments','settings'), 'planner')
-    if state.get("schemaVersion") != 6:
-        raise MatrixInputError("schemaVersion must be 6")
+    _exact(state, ('schemaVersion','month','roles','employees','shifts','rules','assignments','settings','leaveRequests'), 'planner')
+    if state.get("schemaVersion") != 7:
+        raise MatrixInputError("schemaVersion must be 7")
     month = _str(state, "month")
     days = _month_days(month)
     roles = [_map(x, "role") for x in _list(state, "roles")]
@@ -223,6 +223,16 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
         if cast(str, a["id"]) in assignment_ids or (eid, sid, ad) in assignment_keys: raise MatrixInputError("duplicate assignment")
         assignment_ids.add(cast(str, a["id"])); assignment_keys.add((eid, sid, ad))
         _date(ad)
+    request_ids: Set[str] = set()
+    for value in _list(state, "leaveRequests"):
+        item = _map(value, "leave request")
+        _exact(item, ("id","employeeId","kind","startDate","endDate","status"), "leave request")
+        ident = _str(item,"id")
+        if ident in request_ids: raise MatrixInputError("duplicate leave request")
+        request_ids.add(ident)
+        if _str(item,"employeeId") not in emp_ids: raise MatrixInputError("unknown leave employee")
+        if _str(item,"kind") not in ("vacation","day_off") or _str(item,"status") not in ("pending","approved","rejected"): raise MatrixInputError("invalid leave request")
+        _request_dates(_str(item,"startDate"), _str(item,"endDate"))
     _exact(settings, ("minRestMinutes","maxMinutesPerDay","objective","maxConsecutiveDays","preferredDaysPerWeek"), "settings")
     if settings["preferredDaysPerWeek"] is not None and not 1 <= _int(settings, "preferredDaysPerWeek") <= 7: raise MatrixInputError("preferredDaysPerWeek must be 1 to 7")
     _int(settings, "maxConsecutiveDays");
@@ -231,6 +241,21 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
     if cast(int, settings["maxMinutesPerDay"]) <= 0: raise MatrixInputError("maxMinutesPerDay must be positive")
     if settings.get("objective") not in ("demand", "targets"): raise MatrixInputError("invalid objective")
     return month, days, roles, employees, shifts, rules, assignments, settings
+
+
+def _request_dates(first: str, last: str) -> Set[str]:
+    start, end = _date(first), _date(last)
+    count = (end-start).days+1
+    if count < 1 or count > 3660: raise MatrixInputError("invalid leave date range (maximum 3660 days)")
+    return {(start+dt.timedelta(days=i)).isoformat() for i in range(count)}
+
+
+def _unavailable_dates(employee: JsonMap, state: JsonMap) -> Set[str]:
+    result = set(cast(List[str], employee["unavailableDates"]))
+    for value in _list(state,"leaveRequests"):
+        item = _map(value,"leave request")
+        if item["employeeId"] == employee["id"] and item["status"] == "approved": result.update(_request_dates(cast(str,item["startDate"]),cast(str,item["endDate"])))
+    return result
 
 
 def monthly_target_minutes(weekly_minutes: int, month: str) -> int:
@@ -272,8 +297,9 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
         ec = _constraints(_map(e["constraints"], "constraints")); eroles = role_ids_by_emp[eid]
         allowed_days = set(cast(Set[int], ec["allowedWeekdays"]))
         for rid in eroles: allowed_days &= cast(Set[int], role_map[rid]["allowedWeekdays"])
+        unavailable_dates = _unavailable_dates(e, cast(JsonMap,state))
         for d in days:
-            if d in cast(List[str], e["unavailableDates"]) or _date(d).isoweekday() not in allowed_days: continue
+            if d in unavailable_dates or _date(d).isoweekday() not in allowed_days: continue
             for s in shifts:
                 sroles = set(cast(List[str], s["roleIds"]))
                 if not s["allRoles"] and not (eroles & sroles): continue
@@ -442,6 +468,7 @@ def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[s
     employee_map = {cast(str, e["id"]): e for e in employees}
     shift_map = {cast(str, s["id"]): s for s in shifts}
     role_map = {cast(str, r["id"]): r for r in roles}
+    unavailable_by_employee = {cast(str,e["id"]): _unavailable_dates(e, cast(JsonMap,state)) for e in employees}
     seen: Set[Tuple[str, str, str]] = set()
     ids: Set[str] = set()
     issues: List[Dict[str, object]] = []
@@ -456,7 +483,7 @@ def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[s
             issues.append(_issue("Ungültiger Einsatzbezug oder Zeitraum", date=date)); continue
         employee = employee_map[eid]; shift = shift_map[sid]
         constraints = [_constraints(_map(employee["constraints"],"constraints"))] + [_constraints(_map(role_map[rid]["constraints"],"constraints")) for rid in cast(List[str],employee["roleIds"])]
-        if not employee["active"] or date in cast(List[str],employee["unavailableDates"]) or not all(_date(date).isoweekday() in cast(Set[int],c["allowedWeekdays"]) for c in constraints):
+        if not employee["active"] or date in unavailable_by_employee[eid] or not all(_date(date).isoweekday() in cast(Set[int],c["allowedWeekdays"]) for c in constraints):
             issues.append(_issue("Verfügbarkeit verletzt",employeeId=eid,date=date))
         if not shift["allRoles"] and not set(cast(List[str],employee["roleIds"])) & set(cast(List[str],shift["roleIds"])):
             issues.append(_issue("Rollenfreigabe verletzt",employeeId=eid,date=date))

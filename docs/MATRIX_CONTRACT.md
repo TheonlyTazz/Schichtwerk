@@ -44,3 +44,7 @@ Fuer den Monatsoptimierer wird das weiche Soll aus Wochenminuten mal Kalendertag
 ## Soft weekly goals and visible hour totals (schema 6)
 
 preferredDaysPerWeek is optional (null disables it), integer 1-7. Weekly worked days count a person once per date across all planning rows. Partial ISO weeks use the visible calendar-day fraction. Hard rules remain binding. The optimizer first solves the existing objective; a second optimization improves weekly workday deviations without degrading that objective. Demand mode never adds work solely to fill the preferred week. Existing data upgrades with the goal disabled. The schedule shows person-level monthly target, planned hours and difference once across all rows; planned hours are not recorded attendance.
+
+## Vacation and day-off requests (schema 7)
+
+Urlaub & Wunschfrei provides a monthly calendar and requests with pending/approved/rejected states. Only approved requests block assignments. Blocks are the union of approved date ranges and independent employee unavailableDates; reversing approval never removes independent absences. Pending wishes do not affect optimization yet. Existing assignments and locks are preserved and conflicts are shown. No leave quota, payroll credit, authentication or protected approval workflow is claimed: this is a local planning panel. Requests store only person, type, dates and status, no medical details. Legacy schema 2-6 upgrades with an empty request list.

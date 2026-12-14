@@ -65,14 +65,24 @@ export interface PlannerSettings {
 }
 
 export interface PlannerState {
-    schemaVersion: 6;
+    schemaVersion: 7;
     month: string;
     roles: Role[];
     employees: Employee[];
     shifts: Shift[];
     rules: CoverageRule[];
     assignments: Assignment[];
+    leaveRequests: LeaveRequest[];
     settings: PlannerSettings;
+}
+
+export interface LeaveRequest {
+    id: string;
+    employeeId: string;
+    kind: "vacation" | "day_off";
+    startDate: string;
+    endDate: string;
+    status: "pending" | "approved" | "rejected";
 }
 
 export interface Issue {

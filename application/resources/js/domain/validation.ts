@@ -1,6 +1,8 @@
+import { requestDates } from "./leave";
 import { monthlyTargetMinutes } from "./targets";
 import type {
     Assignment,
+    LeaveRequest,
     CoverageRule,
     Employee,
     EmployeeConstraints,
@@ -155,6 +157,7 @@ export function validatePlanner(input: unknown): PlannerState {
             "rules",
             "assignments",
             "settings",
+            ...(root.schemaVersion === 7 ? ["leaveRequests"] : []),
         ],
         "planner",
     );
@@ -163,7 +166,8 @@ export function validatePlanner(input: unknown): PlannerState {
         root.schemaVersion !== 3 &&
         root.schemaVersion !== 4 &&
         root.schemaVersion !== 5 &&
-        root.schemaVersion !== 6
+        root.schemaVersion !== 6 &&
+        root.schemaVersion !== 7
     )
         throw new Error("Unsupported schemaVersion");
     const roleValues = array(root.roles, "roles");
@@ -394,6 +398,43 @@ export function validatePlanner(input: unknown): PlannerState {
     );
     if (new Set(assignmentKeys).size !== assignmentKeys.length)
         throw new Error("duplicate employee/shift/date assignment");
+    const requestValues =
+        root.schemaVersion === 7
+            ? array(root.leaveRequests, "leaveRequests")
+            : [];
+    uniqueEntities(requestValues, "leaveRequests");
+    const leaveRequests: LeaveRequest[] = requestValues.map((value, index) => {
+        const item = record(value, `leaveRequests[${index}]`);
+        exact(
+            item,
+            ["id", "employeeId", "kind", "startDate", "endDate", "status"],
+            `leaveRequests[${index}]`,
+        );
+        const employeeId = string(item.employeeId, "leave employee");
+        if (!employeeSet.has(employeeId))
+            throw new Error("Anfrage verweist auf eine unbekannte Person");
+        const kind = string(item.kind, "leave kind"),
+            status = string(item.status, "leave status");
+        if (kind !== "vacation" && kind !== "day_off")
+            throw new Error("Unbekannte Anfrageart");
+        if (
+            status !== "pending" &&
+            status !== "approved" &&
+            status !== "rejected"
+        )
+            throw new Error("Unbekannter Anfragestatus");
+        const startDate = isoDate(item.startDate, "leave start"),
+            endDate = isoDate(item.endDate, "leave end");
+        requestDates(startDate, endDate);
+        return {
+            id: string(item.id, "leave id"),
+            employeeId,
+            kind,
+            status,
+            startDate,
+            endDate,
+        };
+    });
     const s = record(root.settings, "settings");
     exact(
         s,
@@ -404,7 +445,9 @@ export function validatePlanner(input: unknown): PlannerState {
                   "maxMinutesPerDay",
                   "objective",
                   "maxConsecutiveDays",
-                  ...(root.schemaVersion === 6 ? ["preferredDaysPerWeek"] : []),
+                  ...(Number(root.schemaVersion) >= 6
+                      ? ["preferredDaysPerWeek"]
+                      : []),
               ],
         "settings",
     );
@@ -416,7 +459,7 @@ export function validatePlanner(input: unknown): PlannerState {
     if (maxConsecutiveDays < 1)
         throw new Error("Maximale Folgetage müssen mindestens 1 sein");
     const preferredDaysPerWeek =
-        root.schemaVersion === 6
+        Number(root.schemaVersion) >= 6
             ? nullableInteger(
                   s.preferredDaysPerWeek,
                   "settings.preferredDaysPerWeek",
@@ -437,13 +480,14 @@ export function validatePlanner(input: unknown): PlannerState {
     if (maxMinutesPerDay <= 0)
         throw new Error("settings.maxMinutesPerDay must be positive");
     return {
-        schemaVersion: 6,
+        schemaVersion: 7,
         month: month(root.month),
         roles,
         employees,
         shifts,
         rules,
         assignments,
+        leaveRequests,
         settings: {
             preferredDaysPerWeek,
             maxConsecutiveDays,

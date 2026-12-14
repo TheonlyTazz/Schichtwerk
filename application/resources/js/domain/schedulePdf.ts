@@ -1,3 +1,4 @@
+import { effectiveUnavailableDates } from "./leave";
 import type {
     Content,
     TableCell,
@@ -64,6 +65,7 @@ export function buildSchedulePdf(
         const assignments = visible.filter(
             (item) => item.employeeId === employee.id,
         );
+        const unavailable = new Set(effectiveUnavailableDates(employee, state.leaveRequests));
         const labels = planningRows(employee, state.shifts, assignments);
         if (!labels.length) labels.push("Keine Schichtfreigabe");
         const planned = assignments.reduce((total, item) => {
@@ -116,7 +118,7 @@ export function buildSchedulePdf(
                 cells.push({
                     text: codes.length
                         ? codes.join("\n")
-                        : employee.unavailableDates.includes(date)
+                        : unavailable.has(date)
                           ? "Abw."
                           : "–",
                     alignment: "center",

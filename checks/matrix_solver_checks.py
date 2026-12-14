@@ -33,9 +33,9 @@ def rule(ident="need", **updates):
 
 
 def fixture():
-    return {"schemaVersion": 6, "month": "2027-02",
+    return {"schemaVersion": 7, "month": "2027-02",
             "roles": [{"id": "role", "name": "Generic role", "constraints": constraints()}],
-            "employees": [], "shifts": [shift()], "rules": [], "assignments": [],
+            "leaveRequests": [], "employees": [], "shifts": [shift()], "rules": [], "assignments": [],
             "settings": {"preferredDaysPerWeek": None, "maxConsecutiveDays": 11,"minRestMinutes": 660, "maxMinutesPerDay": 600, "objective": "demand"}}
 
 
@@ -277,6 +277,34 @@ class MatrixChecks(unittest.TestCase):
         result=solve(value)
         self.assertEqual(result["workingMinutes"],2400)
         self.assertIn("locked",[item["id"] for item in result["assignments"]])
+
+    def test_only_approved_requests_block_work(self):
+        value=fixture();value["employees"]=[employee()];value["rules"]=[rule()]
+        request={"id":"request", "employeeId":"person", "kind":"day_off", "status":"pending", "startDate":"2027-02-01", "endDate":"2027-02-01"}
+        value["leaveRequests"]=[request]
+        self.assertEqual(solve(value)["status"],"optimal")
+        request["status"]="approved"
+        self.assertEqual(solve(value)["status"],"infeasible")
+        self.assertTrue(validate_result(value,[assignment("forbidden")]))
+        request["status"]="rejected"
+        self.assertEqual(solve(value)["status"],"optimal")
+        value["employees"][0]["unavailableDates"]=["2027-02-01"]
+        self.assertEqual(solve(value)["status"],"infeasible")
+
+    def test_approved_vacation_cross_month_keeps_locks_and_inputs(self):
+        value=fixture();value["employees"]=[employee()]
+        value["leaveRequests"]=[{"id":"vacation", "employeeId":"person", "kind":"vacation", "status":"approved", "startDate":"2027-01-31", "endDate":"2027-02-02"}]
+        value["assignments"]=[assignment("locked")]
+        before=copy.deepcopy(value)
+        self.assertEqual(solve(value)["status"],"infeasible")
+        self.assertEqual(value,before)
+
+    def test_invalid_leave_requests_fail_early(self):
+        value=fixture();value["employees"]=[employee()]
+        original={"id":"request", "employeeId":"person", "kind":"vacation", "status":"pending", "startDate":"2027-02-01", "endDate":"2027-02-02"}
+        for field,bad in [("employeeId","missing"),("status","unknown"),("kind","unknown"),("endDate","2027-01-31"),("startDate","2027-02-30")]:
+            value["leaveRequests"]=[dict(original,**{field:bad})]
+            self.assertRaises(ValueError,solve,value)
 
 
 if __name__ == "__main__":
