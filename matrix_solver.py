@@ -437,23 +437,61 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0) -> Dict
             return {"status": "infeasible", "message": "Die konfigurierten Regeln und Sperren sind gemeinsam nicht erfüllbar.", "assignments": [], "issues": [_issue("Keine zulässige Kombination für die konfigurierten Regeln gefunden.")], "workingMinutes": 0}
         raise MatrixInputError("Innerhalb des Zeitlimits wurde keine zulässige Lösung gefunden. Der Entwurf bleibt unverändert.")
     all_optimal = result.status == 0
+    bounds = Bounds(np.zeros(var_count), upper_bounds)
+
+    def remaining_time() -> float:
+        return timeout_seconds - (time.monotonic() - started)
+
+    def refine(objective: np.ndarray, previous: Sequence[np.ndarray]) -> bool:
+        """Improve a lower-priority objective without losing the best known plan."""
+        nonlocal result
+        if remaining_time() <= 0.1:
+            return False
+        previous_scores = [float(np.dot(cost, result.x)) for cost in previous]
+        for cost, score in zip(previous, previous_scores):
+            row({i: float(value) for i, value in enumerate(cost) if value != 0}, hi=score + 1e-6)
+        refined = milp(objective, integrality=integrality, bounds=bounds,
+                       constraints=LinearConstraint(A.tocsr(), np.array(lower), np.array(upper)),
+                       options={"time_limit": remaining_time()})
+        if refined.x is None:
+            return False
+        if any(float(np.dot(cost, refined.x)) > score + 1e-6 + 1e-8
+               for cost, score in zip(previous, previous_scores)):
+            return False
+        if float(np.dot(objective, refined.x)) > float(np.dot(objective, result.x)) + 1e-8:
+            return False
+        result = refined
+        return bool(refined.status == 0)
+
+    previous_costs = [c]
     if day_goals:
-        if timeout_seconds - (time.monotonic() - started) < 0.1: raise MatrixInputError("Zeitlimit vor Wochenziel-Optimierung erreicht")
-        primary_score = float(np.dot(c, result.x))
-        row({i: float(value) for i, value in enumerate(c) if value != 0}, hi=primary_score + 1e-6)
         goal_objective = np.zeros(var_count)
         for plus, minus, _, _ in day_goals.values(): goal_objective[plus] = 1; goal_objective[minus] = 1
-        result = milp(goal_objective, integrality=integrality, bounds=Bounds(np.zeros(var_count), upper_bounds), constraints=LinearConstraint(A.tocsr(), np.array(lower), np.array(upper)), options={"time_limit": max(0.1, timeout_seconds - (time.monotonic() - started))})
-        if result.x is None: raise MatrixInputError("Wochenziel konnte im Zeitlimit nicht verbessert werden; der Entwurf bleibt unveraendert")
-        if float(np.dot(c,result.x)) > primary_score + 1e-4: raise RuntimeError("Weekly goal degraded primary objective")
-        all_optimal = all_optimal and result.status == 0
+        all_optimal = refine(goal_objective, previous_costs) and all_optimal
+        previous_costs.append(goal_objective)
+
+    existing_by_key = {
+        (a["employeeId"], a["shiftId"], a["date"]): a
+        for a in existing if cast(str, a["date"])[:7] == month
+    }
+    # Minimize additions plus removals as the final tie-break, not protected coverage.
+    if any(not a["locked"] for a in existing_by_key.values()):
+        edit_objective = np.zeros(var_count)
+        for i, candidate in enumerate(candidates):
+            edit_objective[i] = -1 if (candidate.employee, candidate.shift, candidate.date) in existing_by_key else 1
+        # The weekly goal stage already fixed the primary optimum if it ran.
+        all_optimal = refine(edit_objective, previous_costs) and all_optimal
+
     if not np.all(np.isfinite(result.x)) or np.any(np.abs(result.x[integrality == 1] - np.rint(result.x[integrality == 1])) > 1e-5):
         raise RuntimeError("Invalid non-integral solver candidate")
     chosen = [candidates[i] for i in range(n) if result.x[i] > 0.5]
-    out = [{"id": str(uuid.uuid4()), "employeeId": c.employee, "shiftId": c.shift, "date": c.date, "locked": False} for c in chosen]
-    for a in locked:
-        for x in out:
-            if x["employeeId"] == a["employeeId"] and x["shiftId"] == a["shiftId"] and x["date"] == a["date"]: x["id"] = a["id"]; x["locked"] = True
+    out = []
+    for candidate in chosen:
+        previous_assignment = existing_by_key.get((candidate.employee, candidate.shift, candidate.date))
+        if previous_assignment is not None:
+            out.append(dict(previous_assignment))
+        else:
+            out.append({"id": str(uuid.uuid4()), "employeeId": candidate.employee, "shiftId": candidate.shift, "date": candidate.date, "locked": False})
     issues = validate_result(cast(JsonMap, state), out)
     if issues: raise RuntimeError("Solver candidate failed independent hard-constraint validation")
     return {"status": "optimal" if all_optimal else "feasible", "message": "Zulässigen Plan berechnet." if all_optimal else "Zulässigen Plan innerhalb des Zeitlimits gefunden; Optimalität nicht nachgewiesen.", "assignments": out, "issues": [], "workingMinutes": sum(c.minutes for c in chosen)}

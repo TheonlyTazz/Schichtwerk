@@ -333,6 +333,8 @@ function addAbsence(): void {
                         Wochenziel wird unter gleich guten Lösungen des
                         gewählten Planungsziels verbessert; es erzeugt keine
                         zusätzlichen Stunden bei „Arbeitszeit minimieren“.
+                        Sind auch die Wochenziele gleich gut erfüllt, bleibt
+                        möglichst viel vom bisherigen Entwurf erhalten.
                     </p>
                     <label class="field-label"
                         >Wunscharbeitstage pro Woche (optional)<input

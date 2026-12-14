@@ -1,6 +1,9 @@
 """Synthetic, database-free checks for the generic matrix optimizer."""
 import copy
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+import matrix_solver
 from matrix_solver import solve, validate_result, monthly_target_minutes
 
 
@@ -84,6 +87,46 @@ class MatrixChecks(unittest.TestCase):
         settings["targetCalendar"] = "invalid"
         with self.assertRaises(ValueError):
             solve(value)
+
+    def test_replan_retains_tied_assignments_and_only_changes_ineligible_work(self):
+        value = fixture()
+        value["employees"] = [employee("alternate"), employee("original", unavailableDates=["2027-02-02"])]
+        value["rules"] = [rule(dates=["2027-02-01", "2027-02-02"])]
+        value["assignments"] = [
+            assignment("retain-id", employeeId="original", locked=False),
+            assignment("replace-id", employeeId="original", date="2027-02-02", locked=False),
+            assignment("extra-id", employeeId="original", date="2027-02-03", locked=False),
+        ]
+        result = solve(value)
+        self.assertEqual(result["status"], "optimal")
+        by_date = {a["date"]: a for a in result["assignments"]}
+        self.assertEqual(set(by_date), {"2027-02-01", "2027-02-02"})
+        self.assertEqual(by_date["2027-02-01"]["id"], "retain-id")
+        self.assertFalse(by_date["2027-02-01"]["locked"])
+        self.assertEqual(by_date["2027-02-02"]["employeeId"], "alternate")
+        self.assertNotEqual(by_date["2027-02-02"]["id"], "replace-id")
+
+    def test_replan_timeout_keeps_a_verified_primary_plan(self):
+        value = fixture()
+        value["employees"] = [employee()]
+        value["rules"] = [rule()]
+        value["assignments"] = [assignment("keep-id", locked=False)]
+        real_milp = matrix_solver.milp
+        calls = 0
+
+        def stop_after_primary(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return real_milp(*args, **kwargs)
+            return SimpleNamespace(status=1, x=None)
+
+        with patch("matrix_solver.milp", side_effect=stop_after_primary):
+            result = solve(value)
+        self.assertEqual(calls, 2)
+        self.assertEqual(result["status"], "feasible")
+        self.assertEqual(result["assignments"], value["assignments"])
+        self.assertEqual(validate_result(value, result["assignments"]), [])
 
     def test_empty_matrix_has_no_hidden_baseline(self):
         value = fixture()

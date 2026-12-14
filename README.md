@@ -66,3 +66,7 @@ preferredDaysPerWeek is optional (null disables it), integer 1-7. Weekly worked 
 ## Berechnungsgrundlage für das Monatssoll (Schema 7)
 
 Unter **Dienstplan → Monatssoll** ist die bisherige Rechnung mit Kalendertagen (Wochenstunden × Kalendertage ÷ 7) weiterhin Standard, auch bei der Übernahme alter Entwürfe. Alternativ rechnet **Montag bis Freitag** mit Wochenstunden × gezählten Wochentagen ÷ 5. Ausgeschlossene Daten gelten nur für das Monatssoll; sie schränken weder Besetzungsregeln noch Schichtzuweisungen ein. Feiertage werden nicht automatisch abgezogen. Die Ausnahmen bleiben beim Monatswechsel gespeichert; Übersichten, PDF und Optimierer verwenden dieselbe Grundlage. Das Ergebnis wird auf ganze Minuten gerundet.
+
+## Bestehenden Plan neu optimieren
+
+Gleich gute Lösungen werden nach möglichst wenigen hinzugefügten und entfernten Einsätzen sortiert. Besetzungsregeln, Sperren, Planungsziel und Wochenwünsche behalten Vorrang; unveränderte Einsätze behalten ihre ID. Läuft das Zeitlimit bei einem nachrangigen Ziel ab, bleibt der beste bereits gefundene zulässige Plan verfügbar.
