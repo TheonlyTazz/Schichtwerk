@@ -40,3 +40,7 @@ const headings = tableContent.table!.body[0].map(cell => cell.text);
 if (headings.slice(0,7).map(value => value?.split("\n")[0]).join("|") !==
     "Mitarbeitende / Bereich|Soll|Plan|Dienstfrei|Urlaub|Δ|01")
     throw new Error("Soll, Plan, and Dienstfrei must directly follow the employee, before any calendar day");
+if (!content.includes("Offene Urlaubsgutschriften") || !content.includes("Prüfperson ÄÖÜ: 23.12.2026") ||
+    content.includes("23.12.2026, 21.12.2026") || content.includes("Employee weekly/consecutive constraints") ||
+    !content.includes("keine erfasste Ist-Arbeitszeit"))
+    throw new Error("Print the exact open dates and a single localized review note");

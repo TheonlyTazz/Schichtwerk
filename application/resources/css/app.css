@@ -549,3 +549,16 @@ button:focus-visible {
 @media (max-width: 1100px) {
     .assignment-grid .hours-column { position: static; }
 }
+
+.review-credits { margin-block: 0 1rem; }
+.review-credits summary { cursor: pointer; font-weight: 700; }
+.review-person { margin-block: .8rem; }
+.review-person h3 { margin-bottom: .35rem; }
+.review-person form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .5rem;
+    margin-bottom: .4rem;
+}
+.review-person input { display: block; width: 7rem; }

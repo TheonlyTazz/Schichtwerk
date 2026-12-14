@@ -1,6 +1,6 @@
 import { optimizationDiagnostics } from "../application/resources/js/domain/optimizationDiagnostics";
 import { assignmentAbsence, isRotationOff } from "../application/resources/js/domain/absences";
-import { employeeHourTotals } from "../application/resources/js/domain/hourTotals";
+import { employeeHourTotals, openVacationCredits } from "../application/resources/js/domain/hourTotals";
 import { weeklyWorkdayGoals } from "../application/resources/js/domain/goals";
 import { monthlyTargetMinutes } from "../application/resources/js/domain/targets";
 import { createEmptyPlanner, loadPlanner } from '../application/resources/js/domain/state';
@@ -264,3 +264,8 @@ assert(validatePlanner(prevAbsences).employees[0].offWeekendAnchor === null && v
 let weekdayRejected = false;
 try { validatePlanner({...rotation, employees: [{...rotating, offWeekendAnchor:"2027-01-03"}]}); } catch { weekdayRejected = true; }
 assert(weekdayRejected, "The anchor requires a Saturday");
+
+const pending = openVacationCredits([{...person, active:false}], "2027-02");
+assert(pending.length === 1 && pending[0].dates.join(",") === "2027-02-03",
+    "Open review includes inactive staff, and excludes zero credits, explicit days off, and other months");
+assert(openVacationCredits([person], "2027-04").length === 0, "Opening another month does not leak pending dates");

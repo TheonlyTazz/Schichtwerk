@@ -10,7 +10,7 @@ import {
     planningRows,
     shiftMinutes,
 } from "./constraints";
-import { employeeHourTotals } from "./hourTotals";
+import { employeeHourTotals, openVacationCredits } from "./hourTotals";
 import { absenceOn, isRotationOff } from "./absences";
 import { validatePlanner } from "./validation";
 
@@ -52,6 +52,10 @@ export function buildSchedulePdf(
     }).format(createdAt);
     const issues = checkAssignments(state);
     const errors = issues.filter((issue) => issue.severity === "error");
+    // The global note covers this limitation for every person. Do not print
+    // a duplicate line per person or use a separate page for that note.
+    const detailedIssues = issues.filter((issue) => issue.reason !== "visibleMonthLimits");
+    const pending = openVacationCredits(state.employees, state.month);
     const header = (text: string): TableCell => ({
         text,
         bold: true,
@@ -189,10 +193,15 @@ export function buildSchedulePdf(
     content.push({
         text: (state.settings.targetCalendar === "weekdays"
             ? "Monatssoll = Wochenstunden × anrechenbare Mo.–Fr.-Tage ÷ 5."
-            : "Monatssoll = Wochenstunden × Kalendertage ÷ 7.") + " Prüfung der Arbeitszeitregeln derzeit nur innerhalb des sichtbaren Monats.",
+            : "Monatssoll = Wochenstunden × Kalendertage ÷ 7.") + " Planstunden sind keine erfasste Ist-Arbeitszeit. Arbeitszeitregeln werden nur innerhalb des sichtbaren Monats geprüft.",
         fontSize: 7,
         margin: [0, 0, 0, 12],
     });
+    if (pending.length) content.push(
+        {text: "Offene Urlaubsgutschriften", bold: true, fontSize: 9, margin: [0, 0, 0, 4]},
+        {ul: pending.map((group) => `${group.name}: ${group.dates.map((date) => date.split("-").reverse().join(".")).join(", ")}`),
+         fontSize: 7, margin: [0, 0, 0, 8]},
+    );
     if (state.shifts.length) {
         content.push({
             text: "Schichtlegende",
@@ -237,16 +246,16 @@ export function buildSchedulePdf(
             fontSize: 8,
         });
     }
-    if (issues.length) {
+    if (detailedIssues.length) {
         content.push({
             text: "Konflikte und Prüfhinweise",
-            pageBreak: "before",
+            ...(errors.length ? {pageBreak: "before" as const} : {}),
             fontSize: 14,
             bold: true,
             margin: [0, 0, 0, 10],
         });
         content.push({
-            ul: issues.map((issue) => {
+            ul: detailedIssues.map((issue) => {
                 const person = issue.employeeId
                     ? state.employees.find(
                           (employee) => employee.id === issue.employeeId,

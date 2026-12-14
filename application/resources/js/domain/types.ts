@@ -91,6 +91,7 @@ export interface PlannerState {
 }
 
 export interface Issue {
+    reason?: "visibleMonthLimits";
     severity: "error" | "warning";
     message: string;
     ruleId?: string;

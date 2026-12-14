@@ -240,6 +240,20 @@ export function usePlanner() {
         )
             roleEdit.value = null;
     }
+    function confirmVacationCredit(employeeId: string, date: string, minutes: number): void {
+        if (optimizing.value) return;
+        if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
+            error.value = "Bitte 0 bis 1.440 ganze Minuten angeben.";
+            return;
+        }
+        if (commit((draft) => {
+            const entry = draft.employees.find((person) => person.id === employeeId)
+                ?.absences.find((item) => item.date === date);
+            if (!date.startsWith(`${draft.month}-`) || entry?.kind !== "vacation" || entry.creditMinutes !== null)
+                throw new Error("Diese Urlaubsgutschrift ist nicht mehr offen.");
+            entry.creditMinutes = minutes;
+        })) notice.value = "Urlaubsgutschrift bestätigt. Die geplanten Einsätze wurden nicht verändert.";
+    }
     function upsertEmployee(item: Employee): void {
         if (
             commit((draft) => {
@@ -590,6 +604,7 @@ export function usePlanner() {
         updateMonth,
         upsertRole,
         upsertEmployee,
+        confirmVacationCredit,
         upsertShift,
         upsertRule,
         deleteRole,

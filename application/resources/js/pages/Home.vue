@@ -2,6 +2,7 @@
 import { ref, computed, watch } from "vue";
 import { absenceLabel, isRotationOff } from "../domain/absences";
 import type { Absence, AbsenceKind } from "../domain/types";
+import { openVacationCredits } from "../domain/hourTotals";
 import { weeklyWorkdayGoals } from "../domain/goals";
 import { validatePlanner } from "../domain/validation";
 import { monthlyTargetMinutes } from "../domain/targets";
@@ -39,6 +40,7 @@ const {
     updateMonth,
     upsertRole,
     upsertEmployee,
+    confirmVacationCredit,
     upsertShift,
     upsertRule,
     deleteRole,
@@ -70,6 +72,15 @@ function addExcludedDate(): void {
     if (setTargetDateExcluded(excludedDate.value, true)) excludedDate.value = "";
 }
 const weeklyGoals = computed(() => weeklyWorkdayGoals(state.value));
+const pendingCredits = computed(() => openVacationCredits(state.value.employees, state.value.month));
+const pendingCreditCount = computed(() => pendingCredits.value.reduce((sum, group) => sum + group.dates.length, 0));
+const displayDate = (date: string) => date.split("-").reverse().join(".");
+function saveVacationCredit(employeeId: string, date: string, event: Event): void {
+    if (!(event.currentTarget instanceof HTMLFormElement)) return;
+    const value = new FormData(event.currentTarget).get("creditMinutes");
+    if (typeof value !== "string" || !value.trim()) return;
+    confirmVacationCredit(employeeId, date, Number(value));
+}
 const pdfBusy = ref(false);
 async function downloadPdf(): Promise<void> {
     if (pdfBusy.value) return;
@@ -272,6 +283,28 @@ function addAbsence(): void {
                         </li>
                     </ul>
                 </section>
+                <details v-if="state.employees.length" class="settings-card review-credits" :key="state.month">
+                    <summary>
+                        Monatsprüfung · {{ pendingCreditCount
+                            ? pendingCreditCount + " offene Urlaubsgutschrift" + (pendingCreditCount === 1 ? "" : "en")
+                            : "keine offenen Urlaubsgutschriften" }}
+                    </summary>
+                    <p class="muted">
+                        „Plan“ zeigt geplante Dienste, keine erfasste Ist-Arbeitszeit.
+                        Fehlende Gutschriften lassen die Differenz vorläufig. 0 Minuten bestätigt, dass nichts gutgeschrieben wird.
+                    </p>
+                    <div v-for="group in pendingCredits" :key="group.employeeId" class="review-person">
+                        <h3>{{ group.name }}</h3>
+                        <form v-for="date in group.dates" :key="date" @submit.prevent="saveVacationCredit(group.employeeId, date, $event)">
+                            <label>
+                                {{ displayDate(date) }} · Minuten
+                                <input name="creditMinutes" type="number" min="0" max="1440" step="1" required
+                                    :aria-label="`Urlaubsgutschrift für ${group.name} am ${displayDate(date)} (Minuten)`" />
+                            </label>
+                            <button type="submit" class="button secondary" :disabled="optimizing">Bestätigen</button>
+                        </form>
+                    </div>
+                </details>
                 <AssignmentGrid
                     :month="state.month"
                     :target-settings="state.settings"

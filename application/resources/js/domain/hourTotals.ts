@@ -3,6 +3,16 @@ import { monthlyTargetMinutes } from "./targets";
 import { absenceOn, isRotationOff } from "./absences";
 import { daysInMonth, shiftMinutes } from "./constraints";
 
+export function openVacationCredits(employees: Employee[], month: string) {
+    return employees.flatMap((employee) => {
+        const dates = employee.absences
+            .filter((entry) => entry.kind === "vacation" && entry.creditMinutes === null &&
+                entry.date.startsWith(`${month}-`))
+            .map((entry) => entry.date).sort();
+        return dates.length ? [{employeeId: employee.id, name: employee.name, dates}] : [];
+    });
+}
+
 export interface HourTotals {
     target: number | null;
     planned: number;

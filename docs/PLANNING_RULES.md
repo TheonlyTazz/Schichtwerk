@@ -119,3 +119,13 @@ Dienstfrei zählt ausdrücklich als dienstfrei erfasste Tage und freie Tage aus
 dem Zweiwochenrhythmus, höchstens einmal pro Datum. Urlaub wird separat ausgewiesen
 und geht bei einem überlappenden freien Wochenende vor. Ein leerer Planplatz oder
 eine alte Abwesenheit ohne Art ist nicht automatisch ein dienstfreier Tag.
+
+## Monatsprüfung
+
+Die Monatsprüfung im Dienstplan zeigt alle Urlaubstage im ausgewählten Monat,
+deren Gutschrift noch offen ist. Minuten direkt beim jeweiligen Datum bestätigen
+(0 ist ausdrücklich möglich). Dabei bleiben Einsätze unverändert; eine neue
+Optimierung erfolgt nur auf Wunsch. Das PDF führt offene Daten zur Kontrolle auf.
+„Plan“ sind geplante Schichtstunden, keine erfassten Ist-Stunden. Die allgemeine
+Einschränkung der Prüfung am Monatsrand steht einmal im PDF, statt für jede Person
+eine zusätzliche Warnung zu drucken.

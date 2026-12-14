@@ -396,6 +396,7 @@ export function checkAssignments(
         )
             issues.push({
                 severity: "warning",
+                reason: "visibleMonthLimits",
                 message:
                     "Employee weekly/consecutive constraints are evaluated only within the visible month; cross-month labor accounting is incomplete",
                 employeeId,
