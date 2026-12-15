@@ -170,6 +170,15 @@ h2 {
     background: #fae9e4;
     border: 1px solid #e8c1b6;
 }
+.recovery-panel {
+    color: #8e3024;
+    background: #fae9e4;
+    border: 1px solid #e8c1b6;
+    border-radius: 7px;
+    margin: 0 0 16px;
+    padding: 14px;
+}
+.recovery-panel h2 { margin: 0; font-size: 17px; }
 .alert.success {
     color: #255d42;
     background: #e6f2e9;

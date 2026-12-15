@@ -8,7 +8,7 @@ import {
 } from "../domain/constraints";
 import { losesActualWork, solverPlan, validActualMinutes } from "../domain/actualWork";
 import { assignmentAbsence } from "../domain/absences";
-import { createEmptyPlanner, loadPlanner, savePlanner } from "../domain/state";
+import { createEmptyPlanner, loadPlanner, readStoredPlanner, savePlanner } from "../domain/state";
 import { validatePlanner } from "../domain/validation";
 import { optimizationDiagnostics } from "../domain/optimizationDiagnostics";
 import { checkOptimizationProtection } from "../domain/optimizationScope";
@@ -39,6 +39,7 @@ export function usePlanner() {
     const notice = ref("");
     const error = ref("");
     const loadError = ref("");
+    const importing = ref(false);
     const optimizing = ref(false);
     const fileInput = ref<HTMLInputElement | null>(null);
     const roleEdit = ref<Role | null>(null);
@@ -551,30 +552,56 @@ export function usePlanner() {
             optimizing.value = false;
         }
     }
-    function exportJson(): void {
-        const blob = new Blob([JSON.stringify(state.value, null, 2)], {
-            type: "application/json",
-        });
+    function downloadJson(body: string, filename: string): void {
+        const blob = new Blob([body], { type: "application/json" });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = `schichtwerk-${state.value.month}.json`;
+        link.download = filename;
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    function exportJson(): void {
+        downloadJson(JSON.stringify(state.value, null, 2), `schichtwerk-${state.value.month}.json`);
+    }
+    function exportRecoveryJson(): void {
+        try {
+            const raw = readStoredPlanner();
+            if (raw === null) throw new Error("Keine gespeicherten Browserdaten zum Sichern gefunden.");
+            downloadJson(raw, "schichtwerk-browserdaten-unveraendert.json");
+            error.value = "";
+        } catch {
+            error.value = "Die gespeicherten Browserdaten konnten nicht gesichert werden.";
+        }
     }
     async function importJson(event: Event): Promise<void> {
         if (!(event.target instanceof HTMLInputElement)) return;
         const input = event.target;
         const file = input.files?.[0];
-        if (!file) return;
+        if (!file || importing.value || optimizing.value) return;
+        importing.value = true;
+        error.value = "";
         try {
-            const parsed: unknown = JSON.parse(await file.text());
+            const recovering = Boolean(loadError.value);
+            const storedBefore = recovering ? readStoredPlanner() : null;
+            let parsed: unknown;
+            try {
+                parsed = JSON.parse(await file.text());
+            } catch {
+                throw new Error("Die ausgewählte Datei ist kein lesbares JSON.");
+            }
             const candidate = validatePlanner(parsed);
+            if (recovering) {
+                if (!window.confirm("Die geprüfte Sicherung ersetzt die Browserdaten dieses Geräts. Jetzt wiederherstellen?")) return;
+                if (readStoredPlanner() !== storedBefore)
+                    throw new Error("Die Browserdaten wurden inzwischen geändert. Bitte Seite neu laden und erneut prüfen.");
+            }
             if (losesActualWork(state.value.actualWork, candidate.actualWork) &&
                 !window.confirm("Dieser Import ersetzt oder entfernt vorhandene Ist-Zeiten. Trotzdem importieren? Wähle Abbrechen, um zuerst eine JSON-Sicherung zu exportieren.")) return;
             savePlanner(candidate);
             state.value = candidate;
-            notice.value = "Neuen Plan importiert";
+            loadError.value = "";
+            notice.value = recovering ? "Dienstplan aus Sicherung wiederhergestellt." : "Neuen Plan importiert";
             error.value = "";
         } catch (reason: unknown) {
             error.value =
@@ -582,6 +609,7 @@ export function usePlanner() {
                     ? reason.message
                     : "Ungültige JSON-Datei";
         } finally {
+            importing.value = false;
             input.value = "";
         }
     }
@@ -601,6 +629,7 @@ export function usePlanner() {
         notice,
         error,
         loadError,
+        importing,
         optimizing,
         fileInput,
         roleEdit,
@@ -642,6 +671,7 @@ export function usePlanner() {
         template,
         optimize,
         exportJson,
+        exportRecoveryJson,
         importJson,
     };
 }

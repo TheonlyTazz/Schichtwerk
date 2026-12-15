@@ -49,8 +49,11 @@ export function savePlanner(state: PlannerState): void {
     const valid = validatePlanner(state);
     localStorage.setItem(key, JSON.stringify(valid));
 }
+export function readStoredPlanner(): string | null {
+    return localStorage.getItem(key);
+}
 export function loadPlanner(): PlannerState {
-    const raw = localStorage.getItem(key);
+    const raw = readStoredPlanner();
     if (raw === null) {
         const fresh = createEmptyPlanner();
         savePlanner(fresh);
@@ -61,7 +64,7 @@ export function loadPlanner(): PlannerState {
     try {
         parsed = JSON.parse(raw) as unknown;
     } catch {
-        throw new Error("Stored planner is corrupt");
+        throw new Error("Die gespeicherten Browserdaten sind kein gültiges JSON.");
     }
     const valid = validatePlanner(parsed);
     savePlanner(valid); // Persist the validated schema upgrade without changing user data.

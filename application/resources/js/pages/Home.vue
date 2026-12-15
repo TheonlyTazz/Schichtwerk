@@ -19,6 +19,7 @@ const {
     notice,
     error,
     loadError,
+    importing,
     optimizing,
     fileInput,
     roleEdit,
@@ -60,6 +61,7 @@ const {
     template,
     optimize,
     exportJson,
+    exportRecoveryJson,
     importJson,
 } = usePlanner();
 const assignmentGrid = ref<InstanceType<typeof AssignmentGrid> | null>(null);
@@ -196,12 +198,24 @@ function addAbsence(): void {
 <template>
     <Head title="Dienstplan" />
     <main class="app-shell">
-        <div v-if="loadError" class="alert error" role="alert">
-            {{ loadError }} — Gespeicherte Daten wurden nicht überschrieben.
-        </div>
+        <input ref="fileInput" hidden type="file" accept="application/json,.json" @change="importJson" />
+        <section v-if="loadError" class="recovery-panel" aria-labelledby="recovery-title">
+            <h2 id="recovery-title">Dienstplan wiederherstellen</h2>
+            <p role="alert">{{ loadError }} Die Browserdaten wurden nicht überschrieben.</p>
+            <p>Du kannst die vorhandenen Daten unverändert sichern oder eine gültige Schichtwerk-JSON-Datei wiederherstellen.</p>
+            <div class="button-row">
+                <button class="button secondary" type="button" :disabled="importing" @click="exportRecoveryJson">
+                    Browserdaten sichern
+                </button>
+                <button class="button primary" type="button" :disabled="importing" @click="fileInput?.click()">
+                    JSON-Sicherung auswählen
+                </button>
+            </div>
+            <p v-if="error" role="alert">{{ error }}</p>
+        </section>
         <fieldset
             class="workspace-controls"
-            :disabled="Boolean(loadError) || optimizing"
+            :disabled="Boolean(loadError) || optimizing || importing"
         >
             <header class="topbar">
                 <div class="brand">
@@ -230,13 +244,7 @@ function addAbsence(): void {
                         @click="fileInput?.click()"
                     >
                         Import</button
-                    ><input
-                        ref="fileInput"
-                        hidden
-                        type="file"
-                        accept="application/json"
-                        @change="importJson"
-                    />
+                    >
                 </div>
             </header>
             <nav class="tabs">
@@ -256,7 +264,7 @@ function addAbsence(): void {
                     {{ item[1] }}
                 </button>
             </nav>
-            <div v-if="error" class="alert error" role="alert">
+            <div v-if="error && !loadError" class="alert error" role="alert">
                 {{ error }} <button type="button" @click="error = ''">×</button>
             </div>
             <div v-if="notice" class="alert success">{{ notice }}</div>
