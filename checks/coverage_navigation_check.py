@@ -70,7 +70,7 @@ def check_viewport(browser, url, width):
         page.evaluate("([key, data]) => localStorage.setItem(key, JSON.stringify(data))",
                       [KEY, fixture(json.loads(read_state()))])
         page.reload()
-        section = page.locator("details").filter(has_text="Tagesbesetzung")
+        section = page.locator("details#print-check-coverage")
         section.locator("summary").click()
         saved = read_state()
         assert section.get_by_role("button", name="im Dienstplan anzeigen").count() == len(DATES)

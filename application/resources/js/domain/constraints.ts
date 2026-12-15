@@ -489,6 +489,7 @@ export function reviewAssignments(
                     severity: "error",
                     message: `Coverage rule ${rule.name} violated for ${period.label}: ${rule.max !== null && above > rule.max ? above : below}`,
                     ruleId: rule.id,
+                    ...(rule.scope === "day" ? { date: period.label } : {}),
                 });
             if (
                 rule.scope === "week" &&

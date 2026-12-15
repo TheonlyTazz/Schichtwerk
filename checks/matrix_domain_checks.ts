@@ -6,7 +6,7 @@ import { optimizationDiagnostics } from "../application/resources/js/domain/opti
 import { assignmentAbsence, isRotationOff, withConfirmedVacationCredits } from "../application/resources/js/domain/absences";
 import { employeeHourTotals, openVacationCredits } from "../application/resources/js/domain/hourTotals";
 import { weeklyWorkdayGoals } from "../application/resources/js/domain/goals";
-import { monthlyTargetMinutes } from "../application/resources/js/domain/targets";
+import { monthlyTargetMinutes, targetCalendarBasis } from "../application/resources/js/domain/targets";
 import { createEmptyPlanner, loadPlanner } from '../application/resources/js/domain/state';
 import { validatePlanner } from '../application/resources/js/domain/validation';
 import { companionGroup, planningRows, allowedForEmployee, checkAssignments, effectiveConstraints, reviewAssignments, rulePeriods, shiftMinutes } from '../application/resources/js/domain/constraints';
@@ -315,6 +315,12 @@ calendarFixture.settings.targetExcludedDates = ["2027-03-01", "2027-02-01", "202
 assert(validatePlanner(calendarFixture).settings.targetExcludedDates.join(",") === "2027-02-01,2027-02-06,2027-03-01", "Exclusions sorted and retained across months");
 assert(monthlyTargetMinutes(1500, "2027-02", calendarFixture.settings) === 5700, "One excluded weekday; weekends and other months ignored");
 assert(monthlyTargetMinutes(7, "2027-02", calendarFixture.settings) === 27, "Rounded half up to whole minutes");
+const febBasis = targetCalendarBasis("2027-02", calendarFixture.settings);
+assert(febBasis.counted === 19 && febBasis.divisor === 5 && febBasis.effectiveExclusions.length === 1,
+    "Explanation reports precisely the effective excluded weekday and denominator");
+const leapCalendar = targetCalendarBasis("2028-02", { ...calendarFixture.settings, targetCalendar: "calendarDays" });
+assert(leapCalendar.counted === 29 && leapCalendar.divisor === 7 && leapCalendar.effectiveExclusions.length === 0,
+    "Calendar mode ignores configured weekday exclusions, including in a leap month");
 assert(monthlyTargetMinutes(1500, "2028-02", calendarFixture.settings) === 6300, "Leap month accounts for all extra weekdays");
 calendarFixture.settings.targetExcludedDates.push("2027-02-01");
 rejects(() => validatePlanner(calendarFixture), "Duplicate exclusions rejected");

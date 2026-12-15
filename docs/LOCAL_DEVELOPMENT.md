@@ -40,3 +40,13 @@ Im Dienstplan den „Planungszeitraum“ auf „Ab …“ setzen und auf „Opti
 ### Arbeitszeitgrenzen am Monatswechsel
 
 Für Beginn und Ende des Monats werden vorhandene Dienste aus anderen Monaten derselben Person berücksichtigt, auch wenn sie nicht gesperrt sind. Sie können einen neuen Einsatz ausschließen, werden dabei aber nicht umgeplant oder auf die Monatsstunden angerechnet. Ist der Nachbarmonat noch leer, kann die Prüfung keine dortigen Einsätze voraussehen. Persönliche und rollenbezogene Wochenlimits zählen vorhandene Dienste derselben ISO-Woche mit. Zwei Dienste mit demselben Startdatum zählen als ein Arbeitstag, ihre Nettominuten werden addiert. Folgetage werden über beide Monatsränder geprüft; ein nicht belegter Tag unterbricht die Folge. Ein Konflikt ausschließlich außerhalb des geöffneten Monats blockiert ihn nicht. Dafür bleiben Besetzungsregeln, Monatsstunden und weiche Wochenziele auf den geöffneten Monat begrenzt. Das sind Prüfungen des erfassten Plans, kein Nachweis geleisteter Arbeit oder rechtlicher Konformität.
+
+### Mehrere Ist-Zeiten nacheinander erfassen
+
+Bei einem geplanten Tag ohne Ist-Eintrag führt „Speichern und weiter“ nach erfolgreichem Speichern zum nächsten späteren geplanten Tag ohne Eintrag derselben Person im selben Monat. Tage mit bestätigter Null werden übersprungen; das nächste Feld bleibt leer. Die normale Schaltfläche „Ist-Zeit speichern“ und Enter im Dauerfeld bleiben beim aktuellen Tag. Die Liste der offenen Tage zeigt weiterhin auch frühere offene Tage.
+
+Die Ist-Prüfliste lässt sich mit „Offene Tage bis einschließlich“ auf einen
+Abrechnungszeitraum begrenzen. „Speichern und weiter“ bleibt innerhalb dieser
+Auswahl; direktes Erfassen und PDF-Export sind davon unabhängig.
+Der Browser-Test `python checks/actual_review_cutoff_check.py` verwendet
+fiktive Schichten und prüft Stichtag, Sequenz und Monatswechsel.

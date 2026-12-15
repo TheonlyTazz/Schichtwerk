@@ -111,6 +111,11 @@ const weeklyGoals = computed(() => weeklyWorkdayGoals(state.value));
 const pendingCredits = computed(() => openVacationCredits(state.value.employees, state.value.month));
 const pendingCreditCount = computed(() => pendingCredits.value.reduce((sum, group) => sum + group.dates.length, 0));
 const displayDate = (date: string) => date.split("-").reverse().join(".");
+const personNames = computed(() => new Map(state.value.employees.map(person => [person.id, person.name])));
+const issuePerson = (id?: string) => id ? personNames.value.get(id) : undefined;
+function jumpToIssue(date?: string, employeeId?: string): void {
+    if (date && dateList.value.includes(date)) assignmentGrid.value?.focusDate(date, employeeId);
+}
 function saveVacationCredit(employeeId: string, date: string, event: Event): void {
     if (!(event.currentTarget instanceof HTMLFormElement)) return;
     const value = new FormData(event.currentTarget).get("creditMinutes");
@@ -442,14 +447,16 @@ function addAbsence(): void {
                                 issue.severity === "error" ? "Regel" : "Hinweis"
                             }}</strong>
                             ·
-                            {{
-                                issue.employeeId
-                                    ? state.employees.find(
-                                          (person) =>
-                                              person.id === issue.employeeId,
-                                      )?.name + ": "
-                                    : ""
-                            }}{{ issue.message }}
+                            <template v-if="issuePerson(issue.employeeId)">{{ issuePerson(issue.employeeId) }}: </template>
+                            {{ issue.message }}
+                            <button v-if="issue.date && dateList.includes(issue.date)" type="button"
+                                class="button secondary issue-date-jump"
+                                :aria-label="issuePerson(issue.employeeId)
+                                    ? `${issuePerson(issue.employeeId)} am ${displayDate(issue.date)} im Dienstplan anzeigen`
+                                    : `${displayDate(issue.date)} im Dienstplan anzeigen`"
+                                @click="jumpToIssue(issue.date, issue.employeeId)">
+                                Zum {{ displayDate(issue.date) }} im Plan <span aria-hidden="true">↓</span>
+                            </button>
                         </li>
                     </ul>
                 </div>

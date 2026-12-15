@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { actualDuration } from "../../domain/actualWork";
 import { employeeHourTotals } from "../../domain/hourTotals";
 import { hourReview } from "../../domain/hoursReview";
+import { targetCalendarBasis } from "../../domain/targets";
 import type { PlannerState } from "../../domain/types";
 
 const props = defineProps<{ state: PlannerState }>();
@@ -19,6 +20,8 @@ const rows = computed(() => opened.value && employee.value
 const totals = computed(() => opened.value && employee.value
     ? employeeHourTotals(employee.value, props.state.month, props.state.shifts, props.state.assignments, props.state.settings)
     : null);
+const basis = computed(() => opened.value && employee.value
+    ? targetCalendarBasis(props.state.month, props.state.settings) : null);
 const dateLabel = (date: string) => date.split("-").reverse().join(".");
 function trackOpen(event: Event) {
     if (event.currentTarget instanceof HTMLDetailsElement) opened.value = event.currentTarget.open;
@@ -42,6 +45,21 @@ function trackOpen(event: Event) {
                 <span v-if="totals.unconfirmedVacationDays"> · {{ totals.unconfirmedVacationDays }} offen</span>
             </span>
         </p>
+        <div v-if="basis && employee && totals" class="target-basis" aria-label="Berechnung der Sollzeit" role="group">
+            <strong>So entsteht die Sollzeit</strong>
+            <p v-if="employee.weeklyTargetMinutes === null || totals.target === null">Keine Wochenstunden hinterlegt.</p>
+            <template v-else>
+                <p data-target-formula>
+                    {{ actualDuration(employee.weeklyTargetMinutes) }} h pro Woche × {{ basis.counted }}
+                    {{ basis.mode === "weekdays" ? "gezählte Tage (Mo–Fr)" : "Kalendertage" }}
+                    ÷ {{ basis.divisor }} = <strong>{{ actualDuration(totals.target) }} h</strong>
+                </p>
+                <p class="muted">Auf ganze Minuten gerundet. Dienste und Urlaub ändern diese Berechnungsbasis nicht.</p>
+                <p v-if="basis.effectiveExclusions.length" data-target-exclusions>
+                    Vom Soll ausgenommene Tage: {{ basis.effectiveExclusions.map(dateLabel).join(", ") }}
+                </p>
+            </template>
+        </div>
         <p v-if="!rows.length" class="muted">Keine Dienste, Urlaubstage oder Ist-Einträge in diesem Monat.</p>
         <div v-else class="ledger-scroll" role="region" aria-label="Tageswerte der Stundenaufschlüsselung" tabindex="0">
             <table class="ledger">
@@ -77,6 +95,8 @@ function trackOpen(event: Event) {
 
 <style scoped>
 .ledger-totals { display: flex; flex-wrap: wrap; gap: .3rem .9rem; }
+.target-basis { margin: .75rem 0; padding: .6rem .8rem; border-inline-start: 2px solid #becdc3; overflow-wrap: anywhere; }
+.target-basis p { margin: .25rem 0; }
 .ledger-scroll { overflow: auto; }
 .ledger { width: 100%; min-width: 530px; border-collapse: collapse; text-align: left; font-size: .86rem; }
 .ledger th, .ledger td { padding: .5rem; border-bottom: 1px solid #e1e7e2; vertical-align: top; }

@@ -27,23 +27,35 @@ const emit = defineEmits<{
 const viewport = ref<HTMLDivElement | null>(null);
 const headerRow = ref<HTMLTableRowElement | null>(null);
 const selectedDate = ref("");
-watch(() => props.month, () => { selectedDate.value = ""; });
+const selectedPerson = ref("");
+watch(() => props.month, () => {
+    selectedDate.value = "";
+    selectedPerson.value = "";
+});
 
-function focusDate(date: string): void {
+function focusDate(date: string, employeeId?: string): void {
     const scroller = viewport.value;
     const row = headerRow.value;
     if (!scroller || !row || !props.dates.includes(date)) return;
     const header = row.querySelector<HTMLTableCellElement>(`[data-plan-date="${date}"]`);
     if (!header) return;
 
+    const cells = employeeId ? Array.from(scroller.querySelectorAll<HTMLTableCellElement>(
+        `td[data-assignment-date="${date}"]`)).filter(cell => cell.parentElement?.dataset.planEmployee === employeeId) : [];
+    // A person may have multiple lanes. Prefer the first lane with a planned duty.
+    const personCell = cells.find(cell => cell.querySelector(".assignment-chip")) ?? cells[0];
+    const target = personCell ?? header;
+    selectedDate.value = date;
+    selectedPerson.value = personCell ? employeeId ?? "" : "";
+    target.focus({ preventScroll: true });
+    if (personCell) personCell.scrollIntoView({ block: "nearest", inline: "nearest" });
+    else scroller.scrollIntoView({ block: "nearest", inline: "nearest" });
+
     // Measure the columns pinned by the current breakpoint, not a desktop-only width.
     const inset = Array.from(row.cells).reduce((sum, cell) =>
         getComputedStyle(cell).position === "sticky" ? sum + cell.getBoundingClientRect().width : sum, 0);
     const left = header.getBoundingClientRect().left - scroller.getBoundingClientRect().left;
     scroller.scrollLeft += left - scroller.clientLeft - inset;
-    selectedDate.value = date;
-    header.focus({ preventScroll: true });
-    scroller.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 defineExpose({ focusDate });
 
@@ -146,8 +158,9 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                 <tr
                     v-for="entry in rows"
                     :key="`${entry.employee.id}:${entry.label}`"
+                    :data-plan-employee="entry.employee.id"
                 >
-                    <th class="employee-column">
+                    <th class="employee-column" scope="row">
                         {{ entry.employee.name }}<small>{{ entry.label }}</small
                         ><small>{{
                             entry.employee.active ? "aktiv" : "inaktiv"
@@ -195,7 +208,12 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                         v-for="date in dates"
                         :key="date"
                         class="assignment-cell"
-                        :class="{ 'plan-date-highlight': date === selectedDate }"
+                        tabindex="-1"
+                        :data-assignment-date="date"
+                        :class="{
+                            'plan-date-highlight': date === selectedDate && !selectedPerson,
+                            'plan-cell-highlight': date === selectedDate && entry.employee.id === selectedPerson,
+                        }"
                     >
                         <div
                             v-for="assignment in forCell(
@@ -278,5 +296,7 @@ function available(employee: Employee, date: string, label: string): Shift[] {
 <style scoped>
 .assignment-grid thead .plan-date-highlight { background: #d7eadb; color: #214e38; }
 .assignment-grid td.plan-date-highlight { background: #eef7ef; }
-.assignment-grid th[data-plan-date]:focus { outline: 2px solid #295a43; outline-offset: -3px; }
+.assignment-grid td.plan-cell-highlight { background: #d7eadb; }
+.assignment-grid th[data-plan-date]:focus,
+.assignment-grid td[data-assignment-date]:focus { outline: 2px solid #295a43; outline-offset: -3px; }
 </style>
