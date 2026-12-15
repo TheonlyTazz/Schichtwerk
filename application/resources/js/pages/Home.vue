@@ -61,6 +61,7 @@ const {
     exportJson,
     importJson,
 } = usePlanner();
+const assignmentGrid = ref<InstanceType<typeof AssignmentGrid> | null>(null);
 const optimizeFrom = ref("");
 watch(() => state.value.month, () => { optimizeFrom.value = ""; }, { flush: "sync" });
 const excludedDate = ref("");
@@ -326,8 +327,9 @@ function addAbsence(): void {
                 <ActualWorkPanel v-if="state.employees.length"
                     :month="state.month" :dates="dateList" :employees="state.employees"
                     :records="state.actualWork" @save="setActualWork" />
-                <CoverageReview :rows="dailyCoverage" />
+                <CoverageReview :rows="dailyCoverage" @jump-to-date="assignmentGrid?.focusDate($event)" />
                 <AssignmentGrid
+                    ref="assignmentGrid"
                     :month="state.month"
                     :target-settings="state.settings"
                     :employees="state.employees"

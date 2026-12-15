@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { absenceOn, absenceLabel, assignmentAbsence, isRotationOff } from "../../domain/absences";
 import { employeeHourTotals } from "../../domain/hourTotals";
 import type { Assignment, Employee, Shift, TargetCalendarSettings } from "../../domain/types";
@@ -23,6 +23,29 @@ const emit = defineEmits<{
     remove: [assignmentId: string];
     toggleLock: [assignmentId: string];
 }>();
+
+const viewport = ref<HTMLDivElement | null>(null);
+const headerRow = ref<HTMLTableRowElement | null>(null);
+const selectedDate = ref("");
+watch(() => props.month, () => { selectedDate.value = ""; });
+
+function focusDate(date: string): void {
+    const scroller = viewport.value;
+    const row = headerRow.value;
+    if (!scroller || !row || !props.dates.includes(date)) return;
+    const header = row.querySelector<HTMLTableCellElement>(`[data-plan-date="${date}"]`);
+    if (!header) return;
+
+    // Measure the columns pinned by the current breakpoint, not a desktop-only width.
+    const inset = Array.from(row.cells).reduce((sum, cell) =>
+        getComputedStyle(cell).position === "sticky" ? sum + cell.getBoundingClientRect().width : sum, 0);
+    const left = header.getBoundingClientRect().left - scroller.getBoundingClientRect().left;
+    scroller.scrollLeft += left - scroller.clientLeft - inset;
+    selectedDate.value = date;
+    header.focus({ preventScroll: true });
+    scroller.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+defineExpose({ focusDate });
 
 const rows = computed(() =>
     props.employees.flatMap((employee) => {
@@ -86,10 +109,10 @@ function available(employee: Employee, date: string, label: string): Shift[] {
 </script>
 
 <template>
-    <div class="matrix-scroll">
+    <div ref="viewport" class="matrix-scroll">
         <table class="assignment-grid">
             <thead>
-                <tr>
+                <tr ref="headerRow">
                     <th class="employee-column">Mitarbeitende</th>
                     <th class="hours-column hours-target">
                         Soll<small>Std./Monat</small>
@@ -106,7 +129,9 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                     <th class="hours-column hours-difference">
                         Differenz<small>Stunden</small>
                     </th>
-                    <th v-for="date in dates" :key="date">
+                    <th v-for="date in dates" :key="date" scope="col" tabindex="-1"
+                        :data-plan-date="date" :class="{ 'plan-date-highlight': date === selectedDate }"
+                        :aria-label="`Dienstplan für ${date.split('-').reverse().join('.')}`">
                         {{ date.slice(8, 10)
                         }}<small>{{
                             new Date(`${date}T12:00:00`).toLocaleDateString(
@@ -170,6 +195,7 @@ function available(employee: Employee, date: string, label: string): Shift[] {
                         v-for="date in dates"
                         :key="date"
                         class="assignment-cell"
+                        :class="{ 'plan-date-highlight': date === selectedDate }"
                     >
                         <div
                             v-for="assignment in forCell(
@@ -248,3 +274,9 @@ function available(employee: Employee, date: string, label: string): Shift[] {
         </table>
     </div>
 </template>
+
+<style scoped>
+.assignment-grid thead .plan-date-highlight { background: #d7eadb; color: #214e38; }
+.assignment-grid td.plan-date-highlight { background: #eef7ef; }
+.assignment-grid th[data-plan-date]:focus { outline: 2px solid #295a43; outline-offset: -3px; }
+</style>
