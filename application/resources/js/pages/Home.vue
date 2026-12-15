@@ -8,6 +8,7 @@ import { validatePlanner } from "../domain/validation";
 import { monthlyTargetMinutes } from "../domain/targets";
 import { Head } from "@inertiajs/vue3";
 import ActualWorkPanel from "../components/matrix/ActualWorkPanel.vue";
+import HoursReview from "../components/matrix/HoursReview.vue";
 import CoverageReview from "../components/matrix/CoverageReview.vue";
 import AssignmentGrid from "../components/matrix/AssignmentGrid.vue";
 import ConstraintRuleList from "../components/matrix/ConstraintRuleList.vue";
@@ -332,6 +333,7 @@ function addAbsence(): void {
                 <ActualWorkPanel v-if="state.employees.length"
                     :month="state.month" :dates="dateList" :employees="state.employees"
                     :records="state.actualWork" :assignments="state.assignments" @save="setActualWork" />
+                <HoursReview v-if="state.employees.length" :state="state" @jump-to-date="assignmentGrid?.focusDate($event)" />
                 <CoverageReview :rows="dailyCoverage" @jump-to-date="assignmentGrid?.focusDate($event)" />
                 <AssignmentGrid
                     ref="assignmentGrid"

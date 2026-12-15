@@ -22,6 +22,19 @@ export interface HourTotals {
     accounted: number;
     difference: number | null;
 }
+/** Accounting day follows the plan's start date, including overnight services. */
+export function plannedContributions(
+    employeeId: string, month: string, shifts: readonly Shift[], assignments: readonly Assignment[],
+) {
+    const byId = new Map(shifts.map(shift => [shift.id, shift]));
+    return assignments.flatMap(assignment => {
+        if (assignment.employeeId !== employeeId || !assignment.date.startsWith(month + "-")) return [];
+        const shift = byId.get(assignment.shiftId);
+        if (!shift) throw new Error("Unknown shift in hour totals");
+        return [{ assignment, shift, minutes: shiftMinutes(shift) }];
+    });
+}
+
 export function employeeHourTotals(
     employee: Employee,
     month: string,
@@ -30,17 +43,8 @@ export function employeeHourTotals(
     settings?: TargetCalendarSettings,
 ): HourTotals {
     const target = monthlyTargetMinutes(employee.weeklyTargetMinutes, month, settings);
-    const planned = assignments
-        .filter(
-            (item) =>
-                item.employeeId === employee.id &&
-                item.date.startsWith(`${month}-`),
-        )
-        .reduce((total, item) => {
-            const shift = shifts.find((shift) => shift.id === item.shiftId);
-            if (!shift) throw new Error("Unknown shift in hour totals");
-            return total + shiftMinutes(shift);
-        }, 0);
+    const planned = plannedContributions(employee.id, month, shifts, assignments)
+        .reduce((total, entry) => total + entry.minutes, 0);
     const vacation = employee.absences.filter((entry) =>
         entry.kind === "vacation" && entry.date.startsWith(`${month}-`),
     );
