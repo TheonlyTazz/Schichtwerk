@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import ActualTimeCalculator from "./ActualTimeCalculator.vue";
 import { actualDuration, monthActualWork, parseActualDuration, plannedDaysWithoutActual } from "../../domain/actualWork";
 import type { ActualWork, Assignment, Employee } from "../../domain/types";
 
@@ -47,6 +48,12 @@ async function editDay(date: string): Promise<void> {
     durationInput.value?.focus();
 }
 
+async function useCalculatedDuration(minutes: number): Promise<void> {
+    duration.value = actualDuration(minutes);
+    error.value = "";
+    await nextTick();
+    durationInput.value?.focus();
+}
 async function exportActualPdf(): Promise<void> {
     if (exportBusy.value || !person.value) return;
     const { id, name } = person.value;
@@ -113,6 +120,8 @@ function save(): void {
             </div>
         </form>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <ActualTimeCalculator v-if="employeeId && day" :key="JSON.stringify([employeeId, day])"
+            @use-duration="useCalculatedDuration" />
         <p class="muted" aria-live="polite">
             {{ entries.length
                 ? `Erfasst in diesem Monat: ${actualDuration(total)} Std. · ${entries.length} ${entries.length === 1 ? "Tag" : "Tage"} mit Eintrag`

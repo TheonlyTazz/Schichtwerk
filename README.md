@@ -113,6 +113,9 @@ Im Bereich **Ist-Arbeitszeit erfassen** lädt **Ist-Stundenzettel als PDF** eine
 separate A4-Hochformat-Ansicht für die gewählte Person und den aktuellen Monat
 herunter. Sie nutzt nur gespeicherte Netto-Ist-Zeiten. Offene Tage bleiben
 als „Nicht erfasst“ sichtbar, auch wenn ein anderer Tag ausdrücklich 0:00 hat.
+„Nettozeit berechnen“ hilft bei einem einzelnen tatsächlich gearbeiteten
+Abschnitt: Beginn, Ende und Pausenminuten eingeben und das Ergebnis
+ins Arbeitszeitfeld übernehmen. Erst „Ist-Zeit speichern“ schreibt den Eintrag.
 Der Dienstplan-Export mit Soll, Plan und Dienstfrei bleibt unabhängig davon.
 
 **Tagesbesetzung** zeigt Besetzungslücken im aktuellen Entwurf nach Datum.

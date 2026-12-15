@@ -57,3 +57,27 @@ export function parseActualDuration(input: string): number | null {
 export function actualDuration(minutes: number): string {
     return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
 }
+
+export type ActualInterval =
+    | { kind: "incomplete" | "invalidTime" | "invalidBreak" | "invalidSpan" | "breakTooLong" }
+    | { kind: "ok"; gross: number; pause: number; net: number };
+
+/** Clock arithmetic only; no guessed breaks or automatic rollover, and no DST adjustment. */
+export function actualInterval(start: string, end: string, breakInput: string, followingDay: boolean): ActualInterval {
+    if (!start || !end || !breakInput.trim()) return { kind: "incomplete" };
+    const clock = /^([01]\d|2[0-3]):([0-5]\d)$/;
+    const time = (text: string): number | null => {
+        const match = clock.exec(text);
+        return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+    };
+    const begin = time(start);
+    const finish = time(end);
+    if (begin === null || finish === null) return { kind: "invalidTime" };
+    const gross = finish + (followingDay ? 1440 : 0) - begin;
+    if (gross <= 0 || !validActualMinutes(gross)) return { kind: "invalidSpan" };
+    const raw = breakInput.trim();
+    const pause = /^\d{1,4}$/.test(raw) ? Number(raw) : NaN;
+    if (!validActualMinutes(pause)) return { kind: "invalidBreak" };
+    if (pause > gross) return { kind: "breakTooLong" };
+    return { kind: "ok", gross, pause, net: gross - pause };
+}

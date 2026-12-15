@@ -1,6 +1,6 @@
 import { summarizeOptimization } from "../application/resources/js/domain/optimizationPreview";
 import { reviewWishes } from "../application/resources/js/domain/wishes";
-import { actualDuration, losesActualWork, monthActualWork, parseActualDuration, plannedDaysWithoutActual, solverPlan } from "../application/resources/js/domain/actualWork";
+import { actualDuration, actualInterval, losesActualWork, monthActualWork, parseActualDuration, plannedDaysWithoutActual, solverPlan } from "../application/resources/js/domain/actualWork";
 import { checkOptimizationProtection } from "../application/resources/js/domain/optimizationScope";
 import { optimizationDiagnostics } from "../application/resources/js/domain/optimizationDiagnostics";
 import { assignmentAbsence, isRotationOff, withConfirmedVacationCredits } from "../application/resources/js/domain/absences";
@@ -522,4 +522,26 @@ assert(plannedDaysWithoutActual(reviewAssignmentsFixture, [...reviewActuals,
         "An exchanged assignment appears as one removed and one added with exact net duration");
     assert(change.dates[0].date === "2027-02-01" && change.dates[0].entries.map(x => x.kind).join() === "removed,added",
         "Fixed entries omitted and chronological grouped preview is stable");
+}
+
+{
+    const good = actualInterval("05:45","14:15","60",false);
+    assert(good.kind === "ok" && good.gross === 510 && good.pause === 60 && good.net === 450,
+        "Clock calculation subtracts explicit whole minutes");
+    const overnight = actualInterval("23:00","03:15","45",true);
+    assert(overnight.kind === "ok" && overnight.net === 210, "Explicit following day gives exact overnight duration");
+    assert(actualInterval("23:00","03:15","45",false).kind === "invalidSpan", "Never infer an overnight shift");
+    assert(actualInterval("08:00","08:30","31",false).kind === "breakTooLong", "Reject break longer than interval");
+    assert(actualInterval("08:00","09:00","",false).kind === "incomplete", "No implied break from a blank");
+    assert(actualInterval("08:00","09:00","0",false).kind === "ok", "Accept explicit zero break");
+    const fullBreak = actualInterval("08:00","08:30","30",false);
+    assert(fullBreak.kind === "ok" && fullBreak.net === 0, "Zero result remains explicit and legal as a data value");
+    const fullDay = actualInterval("08:00","08:00","0",true);
+    assert(fullDay.kind === "ok" && fullDay.net === 1440, "24:00 only when next day was explicitly chosen");
+    assert(actualInterval("08:00","08:00","0",false).kind === "invalidSpan", "Equal same-day endpoints not a shift");
+    assert(actualInterval("08:00","08:01","0",true).kind === "invalidSpan", "Reject more than 24 hours");
+    assert(actualInterval("08:00","24:00","0",false).kind === "invalidTime", "24:00 is duration only, not a time of day");
+    for (const invalid of ["-1","+1","1.5","1e1","1441","Infinity"]) {
+        assert(actualInterval("08:00","09:00",invalid,false).kind === "invalidBreak", "Reject invalid breaks");
+    }
 }
