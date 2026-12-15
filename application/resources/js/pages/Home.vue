@@ -227,11 +227,7 @@ function addAbsence(): void {
                         <input
                             type="month"
                             :value="state.month"
-                            @change="
-                                updateMonth(
-                                    ($event.target as HTMLInputElement).value,
-                                )
-                            " /></label
+                            @change="updateMonth" /></label
                     ><button
                         class="button secondary"
                         type="button"

@@ -45,29 +45,37 @@ export function createEmptyPlanner(): PlannerState {
         },
     };
 }
-export function savePlanner(state: PlannerState): void {
-    const valid = validatePlanner(state);
-    localStorage.setItem(key, JSON.stringify(valid));
+export function requireCurrentPlanner(expected: string | null): void {
+    if (readStoredPlanner() !== expected)
+        throw new Error("Der Dienstplan wurde in einem anderen Tab geändert. Bitte lade diese Seite neu, bevor du weitermachst.");
+}
+export function savePlanner(state: PlannerState, expected: string | null): string {
+    const encoded = JSON.stringify(validatePlanner(state));
+    requireCurrentPlanner(expected);
+    if (encoded !== expected) localStorage.setItem(key, encoded);
+    return encoded;
 }
 export function readStoredPlanner(): string | null {
     return localStorage.getItem(key);
 }
-export function loadPlanner(): PlannerState {
+export function loadPlannerSnapshot(): { plan: PlannerState; raw: string } {
     const raw = readStoredPlanner();
+    let plan: PlannerState;
     if (raw === null) {
-        const fresh = createEmptyPlanner();
-        savePlanner(fresh);
-        localStorage.removeItem(obsolete);
-        return fresh;
+        plan = createEmptyPlanner();
+    } else {
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(raw) as unknown;
+        } catch {
+            throw new Error("Die gespeicherten Browserdaten sind kein gültiges JSON.");
+        }
+        plan = validatePlanner(parsed);
     }
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(raw) as unknown;
-    } catch {
-        throw new Error("Die gespeicherten Browserdaten sind kein gültiges JSON.");
-    }
-    const valid = validatePlanner(parsed);
-    savePlanner(valid); // Persist the validated schema upgrade without changing user data.
+    const normalized = savePlanner(plan, raw); // Persist migrations, not unchanged snapshots.
     localStorage.removeItem(obsolete);
-    return valid;
+    return { plan, raw: normalized };
+}
+export function loadPlanner(): PlannerState {
+    return loadPlannerSnapshot().plan;
 }

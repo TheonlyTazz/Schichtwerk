@@ -8,7 +8,7 @@ import {
 } from "../domain/constraints";
 import { losesActualWork, solverPlan, validActualMinutes } from "../domain/actualWork";
 import { assignmentAbsence } from "../domain/absences";
-import { createEmptyPlanner, loadPlanner, readStoredPlanner, savePlanner } from "../domain/state";
+import { createEmptyPlanner, loadPlannerSnapshot, readStoredPlanner, requireCurrentPlanner, savePlanner } from "../domain/state";
 import { validatePlanner } from "../domain/validation";
 import { optimizationDiagnostics } from "../domain/optimizationDiagnostics";
 import { checkOptimizationProtection } from "../domain/optimizationScope";
@@ -35,6 +35,7 @@ const blankConstraints = (): EmployeeConstraints => ({
 
 export function usePlanner() {
     const state = ref<PlannerState>(createEmptyPlanner());
+    let savedSnapshot: string | null = null;
     const tab = ref<Tab>("schedule");
     const notice = ref("");
     const error = ref("");
@@ -64,11 +65,12 @@ export function usePlanner() {
                 "Die gespeicherten Daten müssen zuerst wiederhergestellt werden.";
             return false;
         }
+        notice.value = "";
         try {
             const draft = clone(state.value);
             change(draft);
             const valid = validatePlanner(draft);
-            savePlanner(valid);
+            savedSnapshot = savePlanner(valid, savedSnapshot);
             state.value = valid;
             notice.value = "Entwurf gespeichert";
             error.value = "";
@@ -230,10 +232,11 @@ export function usePlanner() {
             item.locked = !item.locked;
         });
     }
-    function updateMonth(value: string): void {
-        commit((draft) => {
-            draft.month = value;
-        });
+    function updateMonth(event: Event): void {
+        const input = event.target;
+        if (!(input instanceof HTMLInputElement)) return;
+        if (!commit((draft) => { draft.month = input.value; }))
+            input.value = state.value.month;
     }
     function upsertRole(item: Role): void {
         if (
@@ -474,6 +477,7 @@ export function usePlanner() {
         optimizing.value = true;
         error.value = "";
         try {
+            requireCurrentPlanner(savedSnapshot);
             const response = await fetch("/api/matrix/optimize", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -536,7 +540,7 @@ export function usePlanner() {
                 (item) => item.severity === "error",
             );
             if (issue) throw new Error(`Ergebnis abgelehnt: ${issue.message}`);
-            savePlanner(candidate);
+            savedSnapshot = savePlanner(candidate, savedSnapshot);
             state.value = candidate;
             const message = typeof result.message === "string"
                 ? result.message
@@ -580,6 +584,7 @@ export function usePlanner() {
         const file = input.files?.[0];
         if (!file || importing.value || optimizing.value) return;
         importing.value = true;
+        notice.value = "";
         error.value = "";
         try {
             const recovering = Boolean(loadError.value);
@@ -598,7 +603,7 @@ export function usePlanner() {
             }
             if (losesActualWork(state.value.actualWork, candidate.actualWork) &&
                 !window.confirm("Dieser Import ersetzt oder entfernt vorhandene Ist-Zeiten. Trotzdem importieren? Wähle Abbrechen, um zuerst eine JSON-Sicherung zu exportieren.")) return;
-            savePlanner(candidate);
+            savedSnapshot = savePlanner(candidate, recovering ? storedBefore : savedSnapshot);
             state.value = candidate;
             loadError.value = "";
             notice.value = recovering ? "Dienstplan aus Sicherung wiederhergestellt." : "Neuen Plan importiert";
@@ -615,7 +620,9 @@ export function usePlanner() {
     }
     onMounted(() => {
         try {
-            state.value = loadPlanner();
+            const loaded = loadPlannerSnapshot();
+            savedSnapshot = loaded.raw;
+            state.value = loaded.plan;
         } catch (reason: unknown) {
             loadError.value =
                 reason instanceof Error
