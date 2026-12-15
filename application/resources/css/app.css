@@ -579,3 +579,21 @@ button:focus-visible {
     margin-bottom: .4rem;
 }
 .review-person input { display: block; width: 7rem; }
+
+
+.print-checks ul {
+    display: grid;
+    gap: .55rem;
+    padding: 0;
+    margin: 0;
+    list-style: none;
+}
+
+.print-checks li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .3rem .6rem;
+}
+
+[id^="print-check-"] :is(summary, h2) { scroll-margin-block-start: 1rem; }

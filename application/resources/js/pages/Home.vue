@@ -89,6 +89,19 @@ function saveVacationCredit(employeeId: string, date: string, event: Event): voi
     if (typeof value !== "string" || !value.trim()) return;
     confirmVacationCredit(employeeId, date, Number(value));
 }
+const coverageGapDays = computed(() => new Set(dailyCoverage.value
+    .filter(row => row.covered < row.required).map(row => row.date)).size);
+const conflictCount = computed(() => issues.value.filter(row => row.severity === "error").length);
+const warningCount = computed(() => issues.value.filter(row => row.severity === "warning").length);
+function openPrintCheck(target: "coverage" | "issues" | "vacation" | "hours"): void {
+    const section = document.getElementById(`print-check-${target}`);
+    if (section instanceof HTMLDetailsElement) section.open = true;
+    const heading = section?.querySelector<HTMLElement>("summary, h2");
+    if (heading) {
+        heading.focus({preventScroll: true});
+        heading.scrollIntoView({block: "start"});
+    }
+}
 const pdfBusy = ref(false);
 async function downloadPdf(): Promise<void> {
     if (pdfBusy.value) return;
@@ -293,6 +306,29 @@ function addAbsence(): void {
                     Tage vor dem Stichtag bleiben einschließlich leerer Felder unverändert.
                     Besetzung und Stunden zählen für den ganzen Monat. Für die Ruhezeit zählen auch vorhandene Dienste aus anderen Monaten.
                 </p>
+                <details class="settings-card review-credits print-checks">
+                    <summary>Vor dem PDF-Export prüfen</summary>
+                    <p class="muted">Die Hinweise beziehen sich auf den aktuellen Entwurf.
+                        Der PDF-Export bleibt auch bei offenen Punkten möglich.</p>
+                    <ul>
+                        <li><button type="button" class="button secondary" @click="openPrintCheck('coverage')">
+                            Tagesbesetzung prüfen</button>
+                            <span>{{ !dailyCoverage.length ? "Keine täglichen Mindestregeln eingestellt"
+                                : !coverageGapDays ? "Keine Lücken nach den eingestellten Mindestregeln"
+                                : coverageGapDays === 1 ? "1 Tag mit Besetzungslücken"
+                                : coverageGapDays + " Tage mit Besetzungslücken" }}</span></li>
+                        <li><button type="button" class="button secondary" @click="openPrintCheck('issues')">
+                            Konflikte und Hinweise prüfen</button>
+                            <span>{{ conflictCount }} Regelverstöße · {{ warningCount }} Hinweise</span></li>
+                        <li v-if="state.employees.length"><button type="button" class="button secondary" @click="openPrintCheck('vacation')">
+                            Urlaubsgutschriften prüfen</button>
+                            <span>{{ pendingCreditCount === 1 ? "1 offene Gutschrift"
+                                : pendingCreditCount + " offene Gutschriften" }}</span></li>
+                        <li v-if="state.employees.length"><button type="button" class="button secondary" @click="openPrintCheck('hours')">
+                            Stunden aufschlüsseln</button>
+                            <span>Planzeit, Urlaub und erfasste Ist-Zeit getrennt</span></li>
+                    </ul>
+                </details>
                 <section v-if="optimizerIssues.length" class="settings-card" aria-live="polite">
                     <h2>Warum kein Plan gefunden wurde</h2>
                     <p class="muted">Der Entwurf und alle Sperren bleiben unverändert.</p>
@@ -308,7 +344,7 @@ function addAbsence(): void {
                         </li>
                     </ul>
                 </section>
-                <details v-if="state.employees.length" class="settings-card review-credits" :key="state.month">
+                <details v-if="state.employees.length" id="print-check-vacation" class="settings-card review-credits" :key="state.month">
                     <summary>
                         Monatsprüfung · {{ pendingCreditCount
                             ? pendingCreditCount + " offene Urlaubsgutschrift" + (pendingCreditCount === 1 ? "" : "en")
@@ -333,8 +369,8 @@ function addAbsence(): void {
                 <ActualWorkPanel v-if="state.employees.length"
                     :month="state.month" :dates="dateList" :employees="state.employees"
                     :records="state.actualWork" :assignments="state.assignments" @save="setActualWork" />
-                <HoursReview v-if="state.employees.length" :state="state" @jump-to-date="assignmentGrid?.focusDate($event)" />
-                <CoverageReview :rows="dailyCoverage" @jump-to-date="assignmentGrid?.focusDate($event)" />
+                <HoursReview v-if="state.employees.length" id="print-check-hours" :state="state" @jump-to-date="assignmentGrid?.focusDate($event)" />
+                <CoverageReview id="print-check-coverage" :rows="dailyCoverage" @jump-to-date="assignmentGrid?.focusDate($event)" />
                 <AssignmentGrid
                     ref="assignmentGrid"
                     :month="state.month"
@@ -347,8 +383,8 @@ function addAbsence(): void {
                     @remove="removeAssignment"
                     @toggle-lock="toggleLock"
                 />
-                <div class="settings-card">
-                    <h2>Konflikte und Prüfhinweise</h2>
+                <div id="print-check-issues" class="settings-card">
+                    <h2 tabindex="-1">Konflikte und Prüfhinweise</h2>
                     <p v-if="!issues.length" class="muted">
                         Keine Regelverstöße im sichtbaren Monat.
                     </p>
