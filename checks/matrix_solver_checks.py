@@ -70,7 +70,92 @@ def grouped_fixture():
     return value
 
 
+def wish(person, date="2027-02-01", kind="free", shift_id=None):
+    return {"employeeId": person, "date": date, "kind": kind, "shiftId": shift_id}
+
+
+def wish_fixture():
+    value = fixture()
+    value["schemaVersion"] = 12
+    value["employees"] = [employee(ident, absences=[], offWeekendAnchor=None) for ident in ("person", "other")]
+    value["rules"] = [rule(staffingGroup=None)]
+    value["settings"].update(targetCalendar="weekdays", targetExcludedDates=[])
+    value["wishes"] = []
+    return value
+
+
 class MatrixChecks(unittest.TestCase):
+    def test_wishes_break_equal_hours_before_preserving_draft(self):
+        value = wish_fixture()
+        value["assignments"] = [assignment("keep", locked=False)]
+        value["wishes"] = [wish("person"), wish("other", kind="work", shift_id="morning")]
+        selected = solve(value)
+        self.assertEqual(selected["status"], "optimal")
+        self.assertEqual([x["employeeId"] for x in selected["assignments"]], ["other"])
+        self.assertEqual(selected["workingMinutes"], 120)
+        self.assertEqual(validate_result(value, selected["assignments"]), [])
+        # Locked and cutoff-fixed entries remain fixed even when no wish can be honored.
+        value["assignments"][0]["locked"] = True
+        self.assertEqual(solve(value)["assignments"], value["assignments"])
+        value["assignments"][0]["locked"] = False
+        self.assertEqual(solve({"plan": value, "fromDate": "2027-02-02"})["assignments"], value["assignments"])
+        # A soft request cannot assign a person on a hard day off.
+        value["employees"][1]["absences"] = [dict(date="2027-02-01", kind="dayOff", creditMinutes=None)]
+        self.assertEqual(solve(value)["assignments"], value["assignments"])
+
+    def test_wish_cannot_add_paid_minutes_or_worsen_contract_deviation(self):
+        value = wish_fixture()
+        value["shifts"].append(shift("long", "08:00", "12:00"))
+        value["wishes"] = [wish("other", kind="work", shift_id="long")]
+        result = solve(value)
+        self.assertEqual(result["workingMinutes"], 120)
+        self.assertEqual([x["shiftId"] for x in result["assignments"]], ["morning"])
+        value["settings"]["objective"] = "targets"
+        value["employees"][0]["weeklyTargetMinutes"] = 30  # 20 weekdays => 120 minutes.
+        value["employees"][1]["weeklyTargetMinutes"] = 0
+        value["wishes"] = [wish("other", kind="work"), wish("person")]
+        result = solve(value)
+        self.assertEqual(result["workingMinutes"], 120)
+        self.assertEqual([x["employeeId"] for x in result["assignments"]], ["person"])
+
+    def test_overnight_counts_against_following_free_wish_but_midnight_does_not(self):
+        value = wish_fixture()
+        value["rules"][0]["shiftIds"] = ["morning"]
+        value["shifts"] = [shift("morning", "23:00", "02:00")]
+        value["assignments"] = [assignment("before", locked=False)]
+        value["wishes"] = [wish("person", "2027-02-02")]
+        self.assertEqual([x["employeeId"] for x in solve(value)["assignments"]], ["other"])
+        value["shifts"][0]["end"] = "00:00"
+        self.assertEqual(solve(value)["assignments"], value["assignments"])
+
+    def test_wishes_reject_duplicate_and_unverified_references(self):
+        value = wish_fixture()
+        for wishes in ([wish("person"), wish("person", kind="work")],
+                       [wish("person", "2027-03-01")], [wish("unknown")],
+                       [wish("person", shift_id="morning")],
+                       [wish("person", kind="work", shift_id="missing")]):
+            value["wishes"] = list(wishes)
+            with self.subTest(wishes=wishes), self.assertRaises(matrix_solver.MatrixInputError):
+                solve(value)
+
+    def test_wish_limit_does_not_claim_optimality(self):
+        value = wish_fixture()
+        value["wishes"] = [wish("person")]
+        calls = 0
+        real = matrix_solver.milp
+
+        def limited(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1: return real(*args, **kwargs)
+            return SimpleNamespace(x=None, status=1)
+
+        with patch.object(matrix_solver, "milp", side_effect=limited):
+            result = solve(value)
+        self.assertGreaterEqual(calls, 2)
+        self.assertEqual(result["status"], "feasible")
+        self.assertEqual(validate_result(value, result["assignments"]), [])
+
     def test_cross_month_rest_uses_latest_overnight_end_and_suggests_coverage(self):
         value = fixture()
         value["employees"] = [employee()]

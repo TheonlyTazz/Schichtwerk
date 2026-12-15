@@ -1,3 +1,4 @@
+import { reviewWishes } from "../application/resources/js/domain/wishes";
 import { actualDuration, losesActualWork, monthActualWork, parseActualDuration, plannedDaysWithoutActual, solverPlan } from "../application/resources/js/domain/actualWork";
 import { checkOptimizationProtection } from "../application/resources/js/domain/optimizationScope";
 import { optimizationDiagnostics } from "../application/resources/js/domain/optimizationDiagnostics";
@@ -102,7 +103,7 @@ grouped.employees.push({...flexible, id: "another-person"});
 grouped.assignments.push({...assignment(early), id: "distinct-early", employeeId: "another-person"});
 assert(checkAssignments(validatePlanner(grouped)).every(issue => issue.severity !== "error"), "Matching can credit flexible worker to late instead");
 const oldGroupShape = JSON.parse(JSON.stringify(grouped));
-oldGroupShape.schemaVersion = 7; delete oldGroupShape.actualWork;
+oldGroupShape.schemaVersion = 7; delete oldGroupShape.actualWork; delete (oldGroupShape as {wishes?: unknown}).wishes;
 for (const item of oldGroupShape.employees) { delete item.absences; delete item.offWeekendAnchor; }
 oldGroupShape.rules.forEach((value: Record<string, unknown>) => delete value.staffingGroup);
 assert(validatePlanner(oldGroupShape).rules.every(rule => rule.staffingGroup === null), "Schema 7 rules remain independent");
@@ -243,7 +244,7 @@ assert(checkAssignments(globalState).some(issue => issue.severity === 'error'), 
 globalState.assignments.pop();
 assert(!checkAssignments(globalState).some(issue => issue.severity === 'error'), 'Eleven consecutive days allowed');
 const previous = JSON.parse(JSON.stringify(globalState)) as {schemaVersion: number; actualWork?: unknown; settings: Record<string, unknown>; employees: Record<string, unknown>[]; shifts: Record<string, unknown>[]};
-previous.schemaVersion = 2; delete previous.actualWork;
+previous.schemaVersion = 2; delete previous.actualWork; delete (previous as {wishes?: unknown}).wishes;
 for (const item of previous.employees) { delete item.absences; delete item.offWeekendAnchor; }
 previous.employees.forEach(employee => {employee.targetMinutes = employee.weeklyTargetMinutes; delete employee.weeklyTargetMinutes;});
 previous.shifts.forEach(shift => {delete shift.planRow; delete shift.companionShiftIds;});
@@ -252,7 +253,7 @@ delete previous.settings.preferredDaysPerWeek;
 delete previous.settings.targetCalendar;
 delete previous.settings.targetExcludedDates;
 const upgraded = validatePlanner(previous);
-assert(upgraded.schemaVersion === 11 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
+assert(upgraded.schemaVersion === 12 && upgraded.settings.maxConsecutiveDays === 11 && upgraded.assignments.length === 11, 'Schema upgrade preserves data and adds global cap');
 
 const combined = fixture();
 combined.shifts[0].companionShiftIds = ['afternoon'];
@@ -277,7 +278,7 @@ assert(monthlyTargetMinutes(null, '2026-12') === null, 'No target remains absent
 assert(monthlyTargetMinutes(0, '2026-12') === 0, 'Zero target remains zero');
 rejects(() => monthlyTargetMinutes(10, '2026-13'), 'Bad month rejected');
 const legacyWeekly = JSON.parse(JSON.stringify(fixture())) as {schemaVersion: number; actualWork?: unknown; settings: Record<string, unknown>; employees: Record<string, unknown>[]};
-legacyWeekly.schemaVersion = 4; delete legacyWeekly.actualWork;
+legacyWeekly.schemaVersion = 4; delete legacyWeekly.actualWork; delete (legacyWeekly as {wishes?: unknown}).wishes;
 for (const item of legacyWeekly.employees) { delete item.absences; delete item.offWeekendAnchor; }
 delete legacyWeekly.settings.preferredDaysPerWeek;
 delete legacyWeekly.settings.targetCalendar;
@@ -302,12 +303,12 @@ assert(workdays.length===4 && workdays[0].actual===1 && workdays[0].target===5,'
 
 const calendarFixture = fixture();
 const schema6 = JSON.parse(JSON.stringify(calendarFixture));
-schema6.schemaVersion = 6; delete schema6.actualWork;
+schema6.schemaVersion = 6; delete schema6.actualWork; delete (schema6 as {wishes?: unknown}).wishes;
 for (const item of schema6.employees) { delete item.absences; delete item.offWeekendAnchor; }
 delete schema6.settings.targetCalendar;
 delete schema6.settings.targetExcludedDates;
 const migrated = validatePlanner(schema6);
-assert(migrated.schemaVersion === 11 && migrated.settings.targetCalendar === "calendarDays" && migrated.settings.targetExcludedDates.length === 0, "Previous planner keeps its calendar-day policy");
+assert(migrated.schemaVersion === 12 && migrated.settings.targetCalendar === "calendarDays" && migrated.settings.targetExcludedDates.length === 0, "Previous planner keeps its calendar-day policy");
 calendarFixture.settings.targetCalendar = "weekdays";
 calendarFixture.settings.targetExcludedDates = ["2027-03-01", "2027-02-01", "2027-02-06"];
 assert(validatePlanner(calendarFixture).settings.targetExcludedDates.join(",") === "2027-02-01,2027-02-06,2027-03-01", "Exclusions sorted and retained across months");
@@ -349,7 +350,7 @@ const overnight = {...totalsState.shifts[0], start: "23:00", end: "00:01"};
 assert(assignmentAbsence(person, "2027-02-28", overnight)?.includes("2027-03-01"), "Block an overnight shift into next month");
 assert(!assignmentAbsence(person, "2027-02-28", {...overnight, end:"00:00"}), "Ending at midnight does not touch the next day");
 const old = JSON.parse(JSON.stringify(totalsState));
-old.schemaVersion = 8; delete old.actualWork; delete old.employees[0].absences; delete old.employees[0].offWeekendAnchor;
+old.schemaVersion = 8; delete old.actualWork; delete (old as {wishes?: unknown}).wishes; delete old.employees[0].absences; delete old.employees[0].offWeekendAnchor;
 old.employees[0].unavailableDates = ["2027-02-07"];
 const upgradedAbsences = validatePlanner(old).employees[0];
 assert(upgradedAbsences.unavailableDates[0] === "2027-02-07" && upgradedAbsences.absences.length === 0,
@@ -380,7 +381,7 @@ rotating.absences = [{date:"2027-02-06",kind:"vacation",creditMinutes:0},{date:"
 assert(employeeHourTotals(rotating,"2027-02",rotation.shifts,[]).daysOff === 4,
     "Vacation overrides scheduled days off, explicit days off count once, unassigned days do not count");
 const prevAbsences = JSON.parse(JSON.stringify(rotation));
-prevAbsences.schemaVersion = 9; delete prevAbsences.actualWork; delete prevAbsences.employees[0].offWeekendAnchor;
+prevAbsences.schemaVersion = 9; delete prevAbsences.actualWork; delete (prevAbsences as {wishes?: unknown}).wishes; delete prevAbsences.employees[0].offWeekendAnchor;
 assert(validatePlanner(prevAbsences).employees[0].offWeekendAnchor === null && validatePlanner(prevAbsences).employees[0].absences.length === 3,
     "Absence drafts upgrade without inventing a weekend phase");
 let weekdayRejected = false;
@@ -410,10 +411,10 @@ actual.employees[0].weeklyTargetMinutes = 600;
 actual.employees[0].offWeekendAnchor = "2027-02-06";
 actual.employees[0].absences = [{date: "2027-02-08", kind: "vacation", creditMinutes: 375}];
 const beforeActuals = structuredClone(actual);
-const {actualWork: _, ...legacy} = actual;
+const {actualWork: _, wishes: _wishes, ...legacy} = actual;
 void _;
 const upgrade = validatePlanner({...legacy, schemaVersion: 10});
-assert(upgrade.schemaVersion === 11 && upgrade.actualWork.length === 0 &&
+assert(upgrade.schemaVersion === 12 && upgrade.actualWork.length === 0 &&
     upgrade.assignments[0].locked && upgrade.employees[0].offWeekendAnchor === "2027-02-06",
     "Schema 10 upgrade never seeds actual time from locked plans or absences and preserves weekend pattern");
 actual.actualWork = [
@@ -464,3 +465,41 @@ assert(plannedDaysWithoutActual(reviewAssignmentsFixture, reviewActuals, "employ
 assert(plannedDaysWithoutActual(reviewAssignmentsFixture, [...reviewActuals,
     {employeeId: "employee-one", date: "2027-02-02", minutes: 0}],
     "employee-one", "2027-02").join(",") === "2027-02-03", "An explicit zero resolves a review candidate");
+
+{
+    const base = fixture();
+    const day = "2027-02-01";
+    const person = base.employees[0].id;
+    base.shifts.push({ ...base.shifts[0], id: "overnight", code: "N", start: "23:00", end: "02:00" });
+    base.assignments = [{ ...assignment("overnight", "2027-01-31"), locked: true }];
+    base.actualWork = [{date: day, employeeId: person, minutes: 0}];
+    const {wishes: _migration, ...v11} = base;
+    const migratedWishes = validatePlanner({...v11, schemaVersion: 11});
+    assert(migratedWishes.wishes.length === 0 && migratedWishes.actualWork.length === 1,
+        "Schema 11 migration preserves explicit actuals");
+    base.wishes = [
+        {employeeId: person, date: day, kind: "free", shiftId: null},
+        {employeeId: person, date: "2027-02-02", kind: "work", shiftId: "morning"},
+        {employeeId: person, date: "2027-03-01", kind: "work", shiftId: null},
+    ];
+    const valid = validatePlanner(base);
+    assert(reviewWishes(valid).every(wish => !wish.fulfilled) && reviewWishes(valid).length === 2,
+        "Overnight work conflicts with free wishes; requested shift is not inferred");
+    valid.assignments[0].shiftId = "morning";
+    valid.assignments.push(assignment("morning", "2027-02-02"));
+    assert(reviewWishes(valid).every(wish => wish.fulfilled),
+        "Free day and exact match derived from dated assignments, not actuals");
+    const payload = solverPlan(valid);
+    assert(payload.schemaVersion === 12 && "wishes" in payload && payload.wishes?.length === 2 &&
+        !("actualWork" in payload), "Send only visible wishes and never actuals");
+    assert(solverPlan({...valid, month: "2027-04"}).schemaVersion === 10,
+        "Months without wishes keep the legacy transport");
+    for (const bad of [
+        {...valid.wishes[0], shiftId: "morning"},
+        {...valid.wishes[0], date: "2027-02-30"},
+        {...valid.wishes[0], employeeId: "unknown"},
+        {...valid.wishes[0], kind: "work", shiftId: "unknown"},
+    ]) rejects(() => validatePlanner({...valid, wishes: [bad]}), "Reject invalid wish");
+    rejects(() => validatePlanner({...valid, wishes: [valid.wishes[0], valid.wishes[0]]}), "Reject duplicate person-day");
+    console.log("Wish migration, validation, overnight review and solver privacy passed.");
+}

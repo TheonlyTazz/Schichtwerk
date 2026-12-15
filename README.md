@@ -89,6 +89,12 @@ kann pro Tag und Gruppe nur einen Mindestplatz füllen, etwa bei „2 + 1“.
 Bestehende Regeln ohne Gruppe behalten ihr Verhalten. Details stehen in
 [Planungsregeln](docs/PLANNING_RULES.md#getrennte-mindestplätze-schema-8).
 
+**Schichtwünsche:** Im Dienstplan je Person und Datum Wunschfrei oder Wunschdienst
+eintragen (wahlweise für eine konkrete Schicht). Wünsche sind keine Sperren.
+Der Optimierer berücksichtigt sie bei gleichwertigen Plänen nach Besetzungsregeln,
+Stunden- und Wochenzielen, vor dem Erhalt alter Einträge. Die Übersicht zeigt
+den Stand des aktuellen Entwurfs; Wünsche erscheinen in keinem PDF.
+
 **Dienstfrei und Urlaub:** Einzeltage und Zeiträume erfassen und bei Bedarf
 Urlaubsgutschriften je Tag hinterlegen. Plan und PDF trennen Dienststunden,
 Urlaubsgutschrift und offene Werte. In der **Monatsprüfung** können mehrere

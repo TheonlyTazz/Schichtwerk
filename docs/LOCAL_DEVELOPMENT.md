@@ -23,9 +23,9 @@ Ein Rebuild ist nach Frontend- oder Solveränderungen erforderlich. Es gibt kein
 
 ## Daten
 
-Der Browserzustand hat schemaVersion 11 und den Browser-Schlüssel schichtwerk.matrix.v2. Er enthält keinerlei alten Dienstplan oder Historie. Der obsolete Schlüssel schichtwerk.v1 wird nach erfolgreichem Speichern des neuen Zustands entfernt. Beschädigte neue Daten werden als Fehler gemeldet und nicht durch leere Standarddaten ersetzt.
+Der Browserzustand hat schemaVersion 12 und den Browser-Schlüssel schichtwerk.matrix.v2. Er enthält keinerlei alten Dienstplan oder Historie. Der obsolete Schlüssel schichtwerk.v1 wird nach erfolgreichem Speichern des neuen Zustands entfernt. Beschädigte neue Daten werden als Fehler gemeldet und nicht durch leere Standarddaten ersetzt.
 
-Jeder Browser-Ursprung hat einen eigenen Speicher. localhost und 127.0.0.1 teilen ihn nicht. JSON-Export dient der lokalen Sicherung; Matrix-JSON der Versionen 2 bis 11 wird validiert und beim Import auf Schema 11 gebracht. Ist-Zeiten werden mitgesichert; ältere Pläne erhalten keine erfundenen Ist-Einträge. Der Optimierer erhält weiterhin ausschließlich das Planungsschema 10, ohne Ist-Zeiten. Bei versehentlicher Löschung des Browserprofils gibt es keine zentrale Wiederherstellung. Es werden keine alten Mitarbeiterdaten automatisch importiert.
+Jeder Browser-Ursprung hat einen eigenen Speicher. localhost und 127.0.0.1 teilen ihn nicht. JSON-Export dient der lokalen Sicherung; Matrix-JSON der Versionen 2 bis 12 wird validiert und beim Import auf Schema 12 gebracht. Ist-Zeiten werden mitgesichert; ältere Pläne erhalten keine erfundenen Ist-Einträge. Der Optimierer erhält Schema 10 ohne Monatswünsche oder Schema 12 mit Wünschen des berechneten Monats; Ist-Zeiten werden nie übertragen. Für die Wunschplanung müssen Web-App und Solver gemeinsam aktualisiert werden. Bei versehentlicher Löschung des Browserprofils gibt es keine zentrale Wiederherstellung. Es werden keine alten Mitarbeiterdaten automatisch importiert.
 
 ## Prüfung und Auslieferung
 

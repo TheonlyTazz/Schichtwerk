@@ -139,11 +139,12 @@ def _periods(rule: JsonMap, days: Sequence[str]) -> List[Tuple[str, List[str]]]:
     return [(f"{y}-W{w:02d}", xs) for (y, w), xs in sorted(grouped.items())]
 
 
-def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], JsonMap]:
-    _exact(state, ('schemaVersion','month','roles','employees','shifts','rules','assignments','settings'), 'planner')
+def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], List[JsonMap], JsonMap, List[JsonMap]]:
     version = state.get("schemaVersion")
-    if type(version) is not int or version not in (6, 7, 8, 9, 10):
-        raise MatrixInputError("schemaVersion must be 6, 7, 8, 9 or 10")
+    if type(version) is not int or version not in (6, 7, 8, 9, 10, 12):
+        raise MatrixInputError("schemaVersion must be 6, 7, 8, 9, 10 or 12")
+    _exact(state, ('schemaVersion','month','roles','employees','shifts','rules','assignments','settings')
+           + (('wishes',) if version == 12 else ()), 'planner')
     month = _str(state, "month")
     days = _month_days(month)
     roles = [_map(x, "role") for x in _list(state, "roles")]
@@ -160,7 +161,7 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
             if ident in ids: raise MatrixInputError(f"duplicate id: {ident}")
             ids.add(ident)
     for e in employees:
-        _exact(e, ("id","name","roleIds","active","weeklyTargetMinutes","constraints","unavailableDates") + (("absences",) if version >= 9 else ()) + (("offWeekendAnchor",) if version == 10 else ()), "employee")
+        _exact(e, ("id","name","roleIds","active","weeklyTargetMinutes","constraints","unavailableDates") + (("absences",) if version >= 9 else ()) + (("offWeekendAnchor",) if version >= 10 else ()), "employee")
         _str(e, "name"); _bool(e, "active"); _constraints(_map(e.get("constraints"), "constraints"))
         er = _list(e, "roleIds")
         if not er or any(not isinstance(x, str) or not x for x in er) or len(set(er)) != len(er): raise MatrixInputError("invalid employee roleIds")
@@ -171,7 +172,7 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
         for d in _list(e, "unavailableDates"):
             if not isinstance(d, str): raise MatrixInputError("unavailableDates must contain dates")
             _date(d)
-        if version == 10 and e["offWeekendAnchor"] is not None:
+        if version >= 10 and e["offWeekendAnchor"] is not None:
             if _date(_str(e, "offWeekendAnchor")).isoweekday() != 6:
                 raise MatrixInputError("Für den Wochenendrhythmus bitte einen tatsächlich freien Samstag wählen.")
         if version >= 9:
@@ -249,10 +250,10 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
         assignment_ids.add(cast(str, a["id"])); assignment_keys.add((eid, sid, ad))
         _date(ad)
     fields = ("minRestMinutes", "maxMinutesPerDay", "objective", "maxConsecutiveDays", "preferredDaysPerWeek")
-    if version in (7, 8, 9, 10):
+    if version >= 7:
         fields += ("targetCalendar", "targetExcludedDates")
     _exact(settings, fields, "settings")
-    if version in (7, 8, 9, 10):
+    if version >= 7:
         if settings["targetCalendar"] not in ("calendarDays", "weekdays"):
             raise MatrixInputError("invalid targetCalendar")
         excluded = _list(settings, "targetExcludedDates")
@@ -268,7 +269,22 @@ def _prepare(state: JsonMap) -> Tuple[str, List[str], List[JsonMap], List[JsonMa
     _int(settings, "minRestMinutes"); _int(settings, "maxMinutesPerDay");
     if cast(int, settings["maxMinutesPerDay"]) <= 0: raise MatrixInputError("maxMinutesPerDay must be positive")
     if settings.get("objective") not in ("demand", "targets"): raise MatrixInputError("invalid objective")
-    return month, days, roles, employees, shifts, rules, assignments, settings
+    wishes = [_map(x, "wish") for x in _list(state, "wishes")] if version == 12 else []
+    if len(wishes) > min(5000, len(employees) * len(days)):
+        raise MatrixInputError("Zu viele Schichtwünsche.")
+    seen_wishes: Set[Tuple[str,str]] = set()
+    for wish in wishes:
+        _exact(wish, ("employeeId", "date", "kind", "shiftId"), "wish")
+        key = (_str(wish, "employeeId"), _str(wish, "date"))
+        kind, sid = wish["kind"], wish["shiftId"]
+        if key[0] not in emp_ids or key[1] not in days or kind not in ("free", "work"):
+            raise MatrixInputError("Ungültige Person, Datum oder Art im Schichtwunsch.")
+        if sid is not None and (kind != "work" or not isinstance(sid, str) or sid not in shift_ids):
+            raise MatrixInputError("Ungültige Wunschschicht.")
+        if key in seen_wishes:
+            raise MatrixInputError("Pro Person und Tag ist nur ein Schichtwunsch möglich.")
+        seen_wishes.add(key)
+    return month, days, roles, employees, shifts, rules, assignments, settings, wishes
 
 
 def monthly_target_minutes(weekly_minutes: int, month: str, mode: str = "calendarDays", excluded_dates: Iterable[str] = ()) -> int:
@@ -474,7 +490,7 @@ def _work_limit_issues(eid: str, working: Mapping[str, int], outside: Mapping[st
 
 def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from_date: Optional[str] = None) -> Dict[str, object]:
     started = time.monotonic()
-    month, days, roles, employees, shifts, rules, existing, settings = _prepare(cast(JsonMap, state))
+    month, days, roles, employees, shifts, rules, existing, settings, wishes = _prepare(cast(JsonMap, state))
     if from_date is not None and from_date not in days:
         raise MatrixInputError("Der Stichtag muss im sichtbaren Monat liegen.")
     fixed = _fixed_assignments(existing, month, from_date)
@@ -744,6 +760,31 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
             for (year, week), week_dates in weeks.items():
                 day_goals[(cast(str,employee["id"]),year,week)] = (var_count, var_count+1, cast(int,settings["preferredDaysPerWeek"])*len(week_dates)/7, week_dates)
                 var_count += 2
+    # A wish contributes at most one unit. Constant outcomes need no variable.
+    # A night shift spanning midnight counts against a free wish on both dates.
+    wish_terms: Dict[int, int] = {}
+    wish_occupied: Dict[int, List[int]] = {}
+    day_index = {day: index for index, day in enumerate(days)}
+    for wish in wishes:
+        eid, date = cast(str, wish["employeeId"]), cast(str, wish["date"])
+        key = (eid, date)
+        sid = cast(Optional[str], wish["shiftId"])
+        if wish["kind"] == "work":
+            index = day_vars.get(key) if sid is None else candidate_index.get((eid, date, sid))
+            if index is not None: wish_terms[index] = -1
+        else:
+            idx = day_index[date]
+            if idx == 0 and eid in prior and prior[eid][0] > _date(date).toordinal()*1440:
+                continue  # The prior-month assignment is not editable.
+            overnight = [] if idx == 0 else [
+                i for i in by_emp_day.get((eid, days[idx - 1]), ()) if candidates[i].end > 1440
+            ]
+            if not overnight:
+                if key in day_vars: wish_terms[day_vars[key]] = 1
+            else:
+                wish_terms[var_count] = 1
+                wish_occupied[var_count] = [*by_emp_day.get(key, ()), *overnight]
+                var_count += 1
     if var_count > 50000: raise MatrixInputError("expanded matrix exceeds 50000 variables")
     A = lil_matrix((0, var_count), dtype=float); lower: List[float] = []; upper: List[float] = []
     def row(coeff: Mapping[int, float], lo: float = -math.inf, hi: float = math.inf) -> None:
@@ -754,6 +795,9 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         A.resize((old + 1, var_count))
         for j, v in coeff.items(): A[old, j] = v
         lower.append(lo); upper.append(hi)
+    for occupied, members in wish_occupied.items():
+        row({occupied: -len(members)} | {i: 1 for i in members}, hi=0)
+        row({occupied: -1} | {i: 1 for i in members}, lo=0)
     for i, item in enumerate(candidates):
         for companion_id in cast(List[str], shift_map[item.shift]["companionShiftIds"]):
             other = candidate_index.get((item.employee, item.date, companion_id))
@@ -856,6 +900,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
     for y in rule_y.values(): upper_bounds[y] = 1
     for y in group_y.values(): upper_bounds[y] = 1
     for y in day_vars.values(): upper_bounds[y] = 1
+    for y in wish_occupied: upper_bounds[y] = 1
     integrality = np.ones(var_count)
     for plus, minus in dev.values(): integrality[plus] = 0; integrality[minus] = 0
     for plus, minus, _, _ in day_goals.values(): integrality[plus] = 0; integrality[minus] = 0
@@ -878,15 +923,17 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         if remaining_time() <= 0.1:
             return False
         previous_scores = [float(np.dot(cost, result.x)) for cost in previous]
-        for cost, score in zip(previous, previous_scores):
-            row({i: float(value) for i, value in enumerate(cost) if value != 0}, hi=score + 1e-6)
+        tolerances = [min(1e-6, secondary_scale / 8) if wish_terms and cost is c and settings["objective"] == "targets"
+                      else 1e-6 for cost in previous]
+        for cost, score, tolerance in zip(previous, previous_scores, tolerances):
+            row({i: float(value) for i, value in enumerate(cost) if value != 0}, hi=score + tolerance)
         refined = milp(objective, integrality=integrality, bounds=bounds,
                        constraints=LinearConstraint(A.tocsr(), np.array(lower), np.array(upper)),
                        options={"time_limit": remaining_time()})
         if refined.x is None:
             return False
-        if any(float(np.dot(cost, refined.x)) > score + 1e-6 + 1e-8
-               for cost, score in zip(previous, previous_scores)):
+        if any(float(np.dot(cost, refined.x)) > score + tolerance * 1.01
+               for cost, score, tolerance in zip(previous, previous_scores, tolerances)):
             return False
         if float(np.dot(objective, refined.x)) > float(np.dot(objective, result.x)) + 1e-8:
             return False
@@ -899,6 +946,12 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         for plus, minus, _, _ in day_goals.values(): goal_objective[plus] = 1; goal_objective[minus] = 1
         all_optimal = refine(goal_objective, previous_costs) and all_optimal
         previous_costs.append(goal_objective)
+
+    if wish_terms:
+        wish_objective = np.zeros(var_count)
+        for index, weight in wish_terms.items(): wish_objective[index] = weight
+        all_optimal = refine(wish_objective, previous_costs) and all_optimal
+        previous_costs.append(wish_objective)
 
     existing_by_key = {
         (a["employeeId"], a["shiftId"], a["date"]): a
@@ -929,7 +982,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
 
 def validate_result(state: Mapping[str, object], assignments: Sequence[Mapping[str, object]], *, from_date: Optional[str] = None) -> List[Dict[str, object]]:
     """Independent full hard-constraint check; does not reuse MILP rows."""
-    month, days, roles, employees, shifts, rules, existing, settings = _prepare(state)
+    month, days, roles, employees, shifts, rules, existing, settings, _ = _prepare(state)
     employee_map = {cast(str, e["id"]): e for e in employees}
     shift_map = {cast(str, s["id"]): s for s in shifts}
     role_map = {cast(str, r["id"]): r for r in roles}

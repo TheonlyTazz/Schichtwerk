@@ -10,6 +10,7 @@ import type {
     PlannerState,
     Role,
     Shift,
+    ShiftWish,
 } from "./types";
 
 const keys = (value: object): string[] => Object.keys(value).sort();
@@ -157,7 +158,8 @@ export function validatePlanner(input: unknown): PlannerState {
             "shifts",
             "rules",
             "assignments",
-            ...(root.schemaVersion === 11 ? ["actualWork"] : []),
+            ...((root.schemaVersion === 11 || root.schemaVersion === 12) ? ["actualWork"] : []),
+            ...(root.schemaVersion === 12 ? ["wishes"] : []),
             "settings",
         ],
         "planner",
@@ -172,7 +174,8 @@ export function validatePlanner(input: unknown): PlannerState {
         root.schemaVersion !== 8 &&
         root.schemaVersion !== 9 &&
         root.schemaVersion !== 10 &&
-        root.schemaVersion !== 11
+        root.schemaVersion !== 11 &&
+        root.schemaVersion !== 12
     )
         throw new Error("Unsupported schemaVersion");
     const roleValues = array(root.roles, "roles");
@@ -439,7 +442,7 @@ export function validatePlanner(input: unknown): PlannerState {
     );
     if (new Set(assignmentKeys).size !== assignmentKeys.length)
         throw new Error("duplicate employee/shift/date assignment");
-    const actualWork: ActualWork[] = root.schemaVersion === 11
+    const actualWork: ActualWork[] = (root.schemaVersion === 11 || root.schemaVersion === 12)
         ? array(root.actualWork, "actualWork").map((value, i) => {
             const label = `actualWork[${i}]`;
             const entry = record(value, label);
@@ -453,6 +456,26 @@ export function validatePlanner(input: unknown): PlannerState {
         : [];
     if (new Set(actualWork.map(actualWorkKey)).size !== actualWork.length)
         throw new Error("Doppelte Ist-Arbeitszeit für dieselbe Person und dasselbe Datum.");
+    const rawWishes = root.schemaVersion === 12 ? array(root.wishes, "wishes") : [];
+    if (rawWishes.length > 5000) throw new Error("Höchstens 5.000 Schichtwünsche möglich.");
+    const seenWishes = new Set<string>();
+    const wishes: ShiftWish[] = rawWishes.map((value, i) => {
+        const label = `wishes[${i}]`;
+        const entry = record(value, label);
+        exact(entry, ["employeeId", "date", "kind", "shiftId"], label);
+        const employeeId = string(entry.employeeId, label + ".employeeId");
+        const date = isoDate(entry.date, label + ".date");
+        const kind = entry.kind;
+        if (!employeeSet.has(employeeId) || (kind !== "free" && kind !== "work"))
+            throw new Error(`${label}: Ungültige Person oder Wunschart.`);
+        const shiftId = entry.shiftId === null ? null : string(entry.shiftId, label + ".shiftId");
+        if (shiftId !== null && (kind === "free" || !shiftSet.has(shiftId)))
+            throw new Error(`${label}: Ungültige Wunschschicht.`);
+        const key = JSON.stringify([employeeId, date]);
+        if (seenWishes.has(key)) throw new Error("Pro Person und Tag ist nur ein Schichtwunsch möglich.");
+        seenWishes.add(key);
+        return { employeeId, date, kind, shiftId };
+    });
     const s = record(root.settings, "settings");
     exact(
         s,
@@ -505,7 +528,7 @@ export function validatePlanner(input: unknown): PlannerState {
     if (maxMinutesPerDay <= 0)
         throw new Error("settings.maxMinutesPerDay must be positive");
     return {
-        schemaVersion: 11,
+        schemaVersion: 12,
         month: month(root.month),
         roles,
         employees,
@@ -513,6 +536,7 @@ export function validatePlanner(input: unknown): PlannerState {
         rules,
         assignments,
         actualWork,
+        wishes,
         settings: {
             preferredDaysPerWeek,
             targetCalendar,

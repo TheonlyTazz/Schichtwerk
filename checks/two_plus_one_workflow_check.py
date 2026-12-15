@@ -22,7 +22,7 @@ def staff_fixture(initial):
         dict(id=r, name=label, constraints=constraints)
         for r, label in [
             ("open", "Früh"), ("qualified", "Zusatzfreigabe"),
-            ("late", "Spät"), ("learner", "Ausbildung"),
+            ("short", "Kurzer Frühdienst"), ("learner", "Ausbildung"),
         ]
     ]
     state["employees"] = [
@@ -31,7 +31,7 @@ def staff_fixture(initial):
              absences=[], offWeekendAnchor=None)
         for index, roles in enumerate([
             ["open", "qualified"], ["open", "qualified"], ["open"], ["open"],
-            ["late"], ["late"], ["learner"],
+            ["short"], ["short"], ["learner"],
         ], 1)
     ]
     state["shifts"] = [
@@ -40,7 +40,8 @@ def staff_fixture(initial):
         for ident, code, label, role, start, end in [
             ("standard", "A", "Frühdienst", "open", "08:00", "12:00"),
             ("alternate", "B", "Ersatzdienst", "qualified", "09:00", "12:00"),
-            ("late", "C", "Spätdienst", "late", "12:00", "15:00"),
+            ("short", "C", "Kurzer Frühdienst", "short", "08:00", "11:00"),
+            ("late", "S", "Separater Spätdienst", "open", "13:00", "16:00"),
             ("learner", "D", "Lernschicht", "learner", "09:00", "12:00"),
         ]
     ]
@@ -76,8 +77,8 @@ def check(browser, url, width):
         if width == 1024 and (image := os.getenv("SCHICHT_GUIDE_SCREENSHOT")):
             example.locator("..").screenshot(path=image)
         for name, count, roles, shifts in [
-            ("2 Frühplätze", 2, ["open", "qualified"], ["standard", "alternate"]),
-            ("1 Spätplatz", 1, ["late"], ["late"]),
+            ("2 lange Frühplätze", 2, ["open", "qualified"], ["standard", "alternate"]),
+            ("1 kurzer Frühplatz", 1, ["short"], ["short"]),
         ]:
             page.get_by_role("button", name="+ Regel", exact=True).click()
             editor = page.locator(".editor-card")
@@ -103,7 +104,8 @@ def check(browser, url, width):
             work = [a for a in good["assignments"] if a["date"] == date and a["shiftId"] != "learner"]
             assert len({a["employeeId"] for a in work}) == len(work) == 3, (date, work)
             assert sum(a["shiftId"] in {"standard", "alternate"} for a in work) == 2, work
-            assert sum(a["shiftId"] == "late" for a in work) == 1, work
+            assert sum(a["shiftId"] == "short" for a in work) == 1, work
+            assert all(a["shiftId"] != "late" for a in work), work
             assert all(a["employeeId"] in {"p1", "p2"} for a in work if a["shiftId"] == "alternate"), work
         assert any(a["shiftId"] == "alternate" for a in good["assignments"]), "Exercise replacement eligibility"
         assert any(a["id"] == "locked-demo" and a["locked"] for a in good["assignments"])
@@ -115,15 +117,19 @@ def check(browser, url, width):
             expect(coverage.locator(".coverage-day").filter(has=page.locator(f'time[datetime="{date}"]'))).to_contain_text("3 von 3")
 
         for person in good["employees"]:
-            if "late" in person["roleIds"]:
+            if "short" in person["roleIds"]:
                 person["absences"] = [dict(date="2027-01-01", kind="dayOff", creditMinutes=None)]
+        good["assignments"] = [a for a in good["assignments"]
+                               if (a["date"], a["shiftId"]) != ("2027-01-01", "short")]
+        good["assignments"].append(dict(id="late-decoy", employeeId="p3", shiftId="late",
+                                        date="2027-01-01", locked=True))
         load(good)
         before = read()
         optimize.click()
         conflict = page.locator("section.settings-card").filter(has=page.get_by_role(
             "heading", name="Warum kein Plan gefunden wurde"))
         expect(conflict).to_contain_text("2027-01-01")
-        expect(conflict).to_contain_text("1 Spätplatz: mindestens 1 Person benötigt, höchstens 0 Personen möglich")
+        expect(conflict).to_contain_text("1 kurzer Frühplatz: mindestens 1 Person benötigt, höchstens 0 Personen möglich")
         assert read() == before, "Infeasible run must preserve the draft"
         assert not errors, errors
     finally:

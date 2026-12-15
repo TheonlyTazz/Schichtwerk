@@ -8,6 +8,7 @@ import { validatePlanner } from "../domain/validation";
 import { monthlyTargetMinutes } from "../domain/targets";
 import { Head } from "@inertiajs/vue3";
 import ActualWorkPanel from "../components/matrix/ActualWorkPanel.vue";
+import ShiftWishes from "../components/matrix/ShiftWishes.vue";
 import VacationCreditBatch from "../components/matrix/VacationCreditBatch.vue";
 import HoursReview from "../components/matrix/HoursReview.vue";
 import CoverageReview from "../components/matrix/CoverageReview.vue";
@@ -47,6 +48,8 @@ const {
     upsertRole,
     upsertEmployee,
     confirmVacationCredits,
+    saveWish,
+    removeWish,
     setActualWork,
     upsertShift,
     upsertRule,
@@ -379,6 +382,8 @@ function addAbsence(): void {
                         </form>
                     </div>
                 </details>
+                <ShiftWishes v-if="state.employees.length" :key="state.month" :state="state" :busy="optimizing"
+                    :on-save-wish="saveWish" @remove="removeWish" @jump-to-date="assignmentGrid?.focusDate($event)" />
                 <ActualWorkPanel v-if="state.employees.length"
                     :month="state.month" :dates="dateList" :employees="state.employees"
                     :records="state.actualWork" :assignments="state.assignments" @save="setActualWork" />
@@ -1177,7 +1182,8 @@ function addAbsence(): void {
                         <li>Optimiere den Entwurf und prüfe „Tagesbesetzung“ und „Konflikte und Prüfhinweise“
                             im Dienstplan.</li>
                     </ol>
-                    <p class="muted">Dieses Beispiel ändert keine Einstellungen.</p>
+                    <p class="muted">Zum Beispiel zwei lange und ein kurzer Frühdienst, wenn das zu eurem Betrieb passt.
+                        Ein zusätzlicher Spätdienst braucht dann eine separate Regel. Das Beispiel ändert keine Einstellungen.</p>
                 </details>
                 <ConstraintRuleList
                     :rules="state.rules"

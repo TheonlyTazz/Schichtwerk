@@ -150,3 +150,20 @@ Planübersichten, keine Ist-Stundenzettel. Der JSON-Export sichert sowohl
 den Plan als auch die Ist-Einträge aller Monate lokal. Beim Import wird
 gewarnt, wenn vorhandene Ist-Werte ersetzt oder entfernt würden. Die
 Eingabe leitet keine Pausen-, Zuschlags- oder Abrechnungsregeln ab.
+
+## Schichtwünsche (Schema 12)
+
+Pro Person und Kalendertag ist ein Wunsch möglich: Wunschfrei ohne
+Schichtauswahl oder Wunschdienst mit beliebiger beziehungsweise konkreter
+Schicht. Das sind keine Abwesenheiten, Sperren, Urlaubstage oder Ist-Zeiten.
+
+Ein Wunschdienst ist erfüllt, wenn ein passender Dienst am Datum beginnt.
+Für Wunschfrei zählt auch ein Dienst, der am Vorabend beginnt und nach
+Mitternacht endet; ein um 00:00 endender Dienst zählt nicht zum Folgetag.
+
+Der Optimierer wählt unter gleichwertigen Plänen nach den bisherigen
+Stunden- und Wochenzielen den Plan mit möglichst vielen erfüllten Wünschen,
+vor der Bevorzugung bisheriger Einsätze. Wünsche ändern keine harten Regeln
+oder geschützten Tage. Bei Zeitlimit ist eine zulässige Lösung keine Garantie
+für optimal erfüllte Wünsche. Die Übersicht prüft den aktuellen Entwurf,
+nicht die Ist-Zeiten; weder Plan- noch Ist-PDF geben Wünsche wieder.

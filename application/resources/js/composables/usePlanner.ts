@@ -7,6 +7,7 @@ import {
     daysInMonth,
 } from "../domain/constraints";
 import { losesActualWork, solverPlan, validActualMinutes } from "../domain/actualWork";
+import { wishKey } from "../domain/wishes";
 import { assignmentAbsence, withConfirmedVacationCredits } from "../domain/absences";
 import { createEmptyPlanner, loadPlannerSnapshot, readStoredPlanner, requireCurrentPlanner, savePlanner } from "../domain/state";
 import { validatePlanner } from "../domain/validation";
@@ -21,6 +22,7 @@ import type {
     PlannerState,
     Role,
     Shift,
+    ShiftWish,
 } from "../domain/types";
 
 type Tab = "schedule" | "employees" | "roles" | "shifts" | "rules";
@@ -261,6 +263,21 @@ export function usePlanner() {
             : `${dates.length} Urlaubsgutschriften bestätigt. Die geplanten Einsätze wurden nicht verändert.`;
         return saved;
     }
+    function saveWish(wish: ShiftWish, update: boolean): boolean {
+        if (optimizing.value) return false;
+        return commit((draft) => {
+            if (!dateList.value.includes(wish.date)) throw new Error("Bitte ein Datum im sichtbaren Monat wählen.");
+            const index = draft.wishes.findIndex((entry) => wishKey(entry) === wishKey(wish));
+            if (update && index < 0) throw new Error("Dieser Schichtwunsch ist nicht mehr vorhanden.");
+            if (!update && index >= 0) throw new Error("Für diese Person und diesen Tag gibt es bereits einen Wunsch. Bitte über „Bearbeiten“ ändern.");
+            if (index < 0) draft.wishes.push(clone(wish));
+            else draft.wishes[index] = clone(wish);
+        });
+    }
+    function removeWish(wish: Pick<ShiftWish, "employeeId" | "date">): void {
+        if (optimizing.value || !dateList.value.includes(wish.date)) return;
+        commit((draft) => { draft.wishes = draft.wishes.filter(entry => wishKey(entry) !== wishKey(wish)); });
+    }
     function setActualWork(employeeId: string, date: string, minutes: number | null): void {
         if (optimizing.value) return;
         if (commit((draft) => {
@@ -350,6 +367,10 @@ export function usePlanner() {
         });
     }
     function deleteEmployee(item: Employee): void {
+        if (state.value.wishes.some((row) => row.employeeId === item.id)) {
+            error.value = "Für diese Person sind noch Schichtwünsche gespeichert. Entferne sie zuerst oder setze die Person auf inaktiv.";
+            return;
+        }
         if (state.value.actualWork.some((row) => row.employeeId === item.id)) {
             error.value = "Für diese Person sind Ist-Zeiten gespeichert. Setze sie auf inaktiv, um die Historie zu behalten.";
             return;
@@ -365,6 +386,10 @@ export function usePlanner() {
         });
     }
     function deleteShift(item: Shift): void {
+        if (state.value.wishes.some((row) => row.shiftId === item.id)) {
+            error.value = "Diese Schicht ist noch in einem Wunsch gespeichert. Ändere oder entferne zuerst den Wunsch.";
+            return;
+        }
         if (
             state.value.assignments.some((row) => row.shiftId === item.id) ||
             state.value.rules.some((row) => row.shiftIds.includes(item.id))
@@ -661,6 +686,8 @@ export function usePlanner() {
         upsertRole,
         upsertEmployee,
         confirmVacationCredits,
+        saveWish,
+        removeWish,
         setActualWork,
         upsertShift,
         upsertRule,

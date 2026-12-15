@@ -85,8 +85,15 @@ export interface ActualWork {
     minutes: number;
 }
 
+export interface ShiftWish {
+    employeeId: string;
+    date: string;
+    kind: "free" | "work";
+    shiftId: string | null;
+}
+
 export interface PlannerState {
-    schemaVersion: 11;
+    schemaVersion: 12;
     month: string;
     roles: Role[];
     employees: Employee[];
@@ -94,6 +101,7 @@ export interface PlannerState {
     rules: CoverageRule[];
     assignments: Assignment[];
     actualWork: ActualWork[];
+    wishes: ShiftWish[];
     settings: PlannerSettings;
 }
 

@@ -34,8 +34,9 @@ export function validActualMinutes(value: number): boolean {
 
 /** The solver sees the planning contract only. Actual work never leaves the browser with a solver request. */
 export function solverPlan(state: PlannerState) {
+    const wishes = state.wishes.filter((wish) => wish.date.startsWith(state.month + "-"));
     return {
-        schemaVersion: 10,
+        ...(wishes.length ? { schemaVersion: 12, wishes } : { schemaVersion: 10 }),
         month: state.month,
         roles: state.roles,
         employees: state.employees,
