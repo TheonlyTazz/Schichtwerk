@@ -326,7 +326,7 @@ function addAbsence(): void {
                 </details>
                 <ActualWorkPanel v-if="state.employees.length"
                     :month="state.month" :dates="dateList" :employees="state.employees"
-                    :records="state.actualWork" @save="setActualWork" />
+                    :records="state.actualWork" :assignments="state.assignments" @save="setActualWork" />
                 <CoverageReview :rows="dailyCoverage" @jump-to-date="assignmentGrid?.focusDate($event)" />
                 <AssignmentGrid
                     ref="assignmentGrid"

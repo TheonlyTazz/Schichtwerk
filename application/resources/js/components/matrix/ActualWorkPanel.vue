@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
-import { actualDuration, monthActualWork, parseActualDuration } from "../../domain/actualWork";
-import type { ActualWork, Employee } from "../../domain/types";
+import { computed, nextTick, ref, watch } from "vue";
+import { actualDuration, monthActualWork, parseActualDuration, plannedDaysWithoutActual } from "../../domain/actualWork";
+import type { ActualWork, Assignment, Employee } from "../../domain/types";
 
 const props = defineProps<{
     month: string;
     dates: string[];
     employees: Employee[];
     records: ActualWork[];
+    assignments: Assignment[];
 }>();
 const emit = defineEmits<{
     save: [employeeId: string, date: string, minutes: number | null];
@@ -15,12 +16,16 @@ const emit = defineEmits<{
 const employeeId = ref("");
 const day = ref("");
 const duration = ref("");
+const durationInput = ref<HTMLInputElement | null>(null);
 const error = ref("");
 const exportError = ref("");
 const exportBusy = ref(false);
 const person = computed(() => props.employees.find((employee) => employee.id === employeeId.value));
 
 const entries = computed(() => monthActualWork(props.records, employeeId.value, props.month));
+const reviewDates = computed(() => plannedDaysWithoutActual(
+    props.assignments, props.records, employeeId.value, props.month,
+));
 const selected = computed(() => entries.value.find((entry) => entry.date === day.value));
 const total = computed(() => entries.value.reduce((sum, entry) => sum + entry.minutes, 0));
 const dateLabel = (date: string) => date.split("-").reverse().join(".");
@@ -35,6 +40,12 @@ watch([employeeId, day, selected], () => {
     duration.value = selected.value ? actualDuration(selected.value.minutes) : "";
     error.value = "";
 }, { immediate: true });
+
+async function editDay(date: string): Promise<void> {
+    day.value = date;
+    await nextTick();
+    durationInput.value?.focus();
+}
 
 async function exportActualPdf(): Promise<void> {
     if (exportBusy.value || !person.value) return;
@@ -92,7 +103,7 @@ function save(): void {
             </div>
             <div class="actual-field">
                 <label for="actual-duration">Arbeitszeit (Std:Min)</label>
-                <input id="actual-duration" v-model="duration" type="text" placeholder="z. B. 7:30"
+                <input id="actual-duration" ref="durationInput" v-model="duration" type="text" placeholder="z. B. 7:30"
                     aria-describedby="actual-help" :aria-invalid="Boolean(error)" @input="error = ''" />
             </div>
             <div class="actual-actions">
@@ -107,6 +118,17 @@ function save(): void {
                 ? `Erfasst in diesem Monat: ${actualDuration(total)} Std. · ${entries.length} ${entries.length === 1 ? "Tag" : "Tage"} mit Eintrag`
                 : "Für diese Person sind noch keine Ist-Zeiten erfasst." }}
         </p>
+        <details v-if="reviewDates.length" class="actual-review">
+            <summary>{{ reviewDates.length === 1 ? "1 geplanter Tag" : `${reviewDates.length} geplante Tage` }} ohne Ist-Eintrag</summary>
+            <p class="muted">Nur zur Prüfung: Ein geplanter Dienst ist kein Nachweis geleisteter Arbeit. Auch künftige Dienste können hier stehen.</p>
+            <ul class="actual-entries" aria-label="Geplante Tage ohne Ist-Eintrag">
+                <li v-for="date in reviewDates" :key="date">
+                    <button type="button" class="button secondary"
+                        :aria-label="`Ist-Zeit am ${dateLabel(date)} erfassen`"
+                        @click="editDay(date)">{{ dateLabel(date) }}</button>
+                </li>
+            </ul>
+        </details>
         <div class="actual-export">
             <button type="button" class="button secondary" :disabled="!person || exportBusy"
                 aria-describedby="actual-export-help" @click="exportActualPdf">
@@ -119,7 +141,7 @@ function save(): void {
             <li v-for="entry in entries" :key="entry.date">
                 <button type="button" class="button secondary"
                     :aria-label="`Ist-Zeit am ${dateLabel(entry.date)} bearbeiten`"
-                    @click="day = entry.date">{{ dateLabel(entry.date) }} · {{ actualDuration(entry.minutes) }} Std.</button>
+                    @click="editDay(entry.date)">{{ dateLabel(entry.date) }} · {{ actualDuration(entry.minutes) }} Std.</button>
             </li>
         </ul>
     </details>
@@ -139,6 +161,7 @@ function save(): void {
 }
 .actual-form select { max-width: 18rem; }
 .actual-form input { width: 9rem; }
+.actual-review { margin-block: .55rem; }
 .actual-export { margin-top: .55rem; }
 .actual-export p { margin: .25rem 0 0; }
 .actual-entries {

@@ -1,9 +1,22 @@
-import type { ActualWork, PlannerState } from "./types";
+import type { ActualWork, Assignment, PlannerState } from "./types";
 
 /** A manually recorded civil day, independent of planned shifts and credited absence. */
 export function monthActualWork(records: readonly ActualWork[], employeeId: string, month: string): ActualWork[] {
     return records.filter((entry) => entry.employeeId === employeeId && entry.date.startsWith(month + "-"))
         .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** Review candidates only, not a claim that a planned shift was worked. */
+export function plannedDaysWithoutActual(
+    assignments: readonly Assignment[], records: readonly ActualWork[], employeeId: string, month: string,
+): string[] {
+    const recorded = new Set(monthActualWork(records, employeeId, month).map(entry => entry.date));
+    const dates = new Set<string>();
+    for (const shift of assignments) {
+        if (shift.employeeId === employeeId && shift.date.startsWith(month + "-") && !recorded.has(shift.date))
+            dates.add(shift.date);
+    }
+    return [...dates].sort();
 }
 
 export function actualWorkKey(entry: Pick<ActualWork, "employeeId" | "date">): string {

@@ -1,4 +1,4 @@
-import { actualDuration, losesActualWork, monthActualWork, parseActualDuration, solverPlan } from "../application/resources/js/domain/actualWork";
+import { actualDuration, losesActualWork, monthActualWork, parseActualDuration, plannedDaysWithoutActual, solverPlan } from "../application/resources/js/domain/actualWork";
 import { checkOptimizationProtection } from "../application/resources/js/domain/optimizationScope";
 import { optimizationDiagnostics } from "../application/resources/js/domain/optimizationDiagnostics";
 import { assignmentAbsence, isRotationOff } from "../application/resources/js/domain/absences";
@@ -417,3 +417,20 @@ assert(parseActualDuration("07:29") === 449 && parseActualDuration("0:00") === 0
 for (const duration of ["", "8", "7.5", "07:5", "07:299", "7:60", "24:01", "-1:23", "99:59", "1:30 a"])
     assert(parseActualDuration(duration) === null, `Invalid duration: ${duration}`);
 console.log("Synthetic actual work migration, isolation, validation, and export protection checks passed.");
+
+const reviewAssignmentsFixture = [
+    assignment("morning", "2027-02-28"), assignment("morning", "2027-02-02"),
+    assignment("afternoon", "2027-02-02"), assignment("morning", "2027-02-03"),
+    assignment("morning", "2027-01-31"),
+    {...assignment("morning", "2027-02-04"), employeeId: "another-person"},
+];
+const reviewActuals = [
+    {employeeId: "employee-one", date: "2027-02-28", minutes: 0},
+    {employeeId: "another-person", date: "2027-02-02", minutes: 60},
+    {employeeId: "employee-one", date: "2027-02-05", minutes: 180},
+];
+assert(plannedDaysWithoutActual(reviewAssignmentsFixture, reviewActuals, "employee-one", "2027-02")
+    .join(",") === "2027-02-02,2027-02-03", "Review counts distinct planned days; zero and other months stay separate");
+assert(plannedDaysWithoutActual(reviewAssignmentsFixture, [...reviewActuals,
+    {employeeId: "employee-one", date: "2027-02-02", minutes: 0}],
+    "employee-one", "2027-02").join(",") === "2027-02-03", "An explicit zero resolves a review candidate");
