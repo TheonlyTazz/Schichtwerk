@@ -7,7 +7,7 @@ import { weeklyWorkdayGoals } from "../application/resources/js/domain/goals";
 import { monthlyTargetMinutes } from "../application/resources/js/domain/targets";
 import { createEmptyPlanner, loadPlanner } from '../application/resources/js/domain/state';
 import { validatePlanner } from '../application/resources/js/domain/validation';
-import { companionGroup, planningRows, allowedForEmployee, checkAssignments, effectiveConstraints, rulePeriods, shiftMinutes } from '../application/resources/js/domain/constraints';
+import { companionGroup, planningRows, allowedForEmployee, checkAssignments, effectiveConstraints, reviewAssignments, rulePeriods, shiftMinutes } from '../application/resources/js/domain/constraints';
 import type { Assignment, CoverageRule, Employee, PlannerState, Shift } from '../application/resources/js/domain/types';
 
 function assert(condition: boolean, message: string): void {
@@ -85,6 +85,42 @@ rejects(() => validatePlanner(grouped), "Grouped rules require explicit eligibil
 grouped.rules[0].roleIds = [kitchen];
 grouped.rules[0].staffingGroup = "kueche\n";
 rejects(() => validatePlanner(grouped), "Invalid group key rejected consistently");
+
+const roster = fixture();
+const sunday = "2027-02-07", monday = "2027-02-08";
+const staff = roster.employees[0];
+roster.employees.push(
+    {...staff, id: "qualified", absences: [{ date: monday, kind: "vacation", creditMinutes: null }]},
+    {...staff, id: "additional-person"},
+    {...staff, id: "trainee", roleIds: [roster.roles[2].id]},
+);
+roster.shifts[0].allRoles = true;
+roster.shifts[0].roleIds = [];
+roster.rules = [
+    {...rule("employees", 2, 2), id: "two", name: "Zwei Frühdienste", max: null, staffingGroup: "kitchen",
+        weekdays: [7, 1], dates: [sunday, monday], roleIds: [roster.roles[0].id], shiftIds: ["morning"]},
+    {...rule("employees", 1, 1), id: "one", name: "Ein Spätdienst", max: null, staffingGroup: "kitchen",
+        weekdays: [7, 1], dates: [sunday, monday], roleIds: [roster.roles[0].id], shiftIds: ["afternoon"]},
+    {...rule("assignments", 3, 5), id: "extra", name: "Dienstanzahl", dates: [monday]},
+    {...rule("assignments", 5, 6), id: "monthly", scope: "month", dates: []},
+    {...rule("employees", 20, 20), id: "disabled", enabled: false, dates: [sunday]},
+    {...rule("employees", 0, 0), id: "maximum", dates: [sunday]},
+];
+function plan(id: string, shift: string, date: string): Assignment {
+    return { ...assignment(shift, date), id: `${id}-${shift}-${date}`, employeeId: id };
+}
+for (const date of [sunday, monday]) roster.assignments.push(
+    plan(staff.id, "morning", date), plan(staff.id, "afternoon", date),
+    plan("qualified", "morning", date), plan("trainee", "morning", date),
+);
+roster.assignments.push(plan("additional-person", "morning", sunday));
+const daily = reviewAssignments(validatePlanner(roster));
+assert(JSON.stringify(daily.dailyCoverage.map(({date, unit, required, covered}) => [date, unit, required, covered])) ===
+    JSON.stringify([[sunday, "group", 3, 3], [monday, "assignments", 3, 3], [monday, "group", 3, 1]]),
+    "Coverage must share distinct-person group arithmetic, exclude blocked staff, and include only enabled daily minima");
+assert(daily.issues.some(issue => issue.date === monday && issue.message.includes("1 von 3 Plätzen")) &&
+    daily.issues.some(issue => issue.ruleId === "maximum"),
+    "Overview and conflict rules must agree without losing maximum checks");
 
 state = fixture();
 state.roles[0].constraints.maxDaysPerWeek = 3;

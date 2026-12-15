@@ -3,6 +3,7 @@ import {
     allowedForEmployee,
     companionGroup,
     checkAssignments,
+    reviewAssignments,
     daysInMonth,
 } from "../domain/constraints";
 import { losesActualWork, solverPlan, validActualMinutes } from "../domain/actualWork";
@@ -46,7 +47,9 @@ export function usePlanner() {
     const ruleEdit = ref<CoverageRule | null>(null);
     const managementTemplate = ref(false);
     const dateList = computed(() => daysInMonth(state.value.month));
-    const issues = computed(() => checkAssignments(state.value));
+    const review = computed(() => reviewAssignments(state.value));
+    const issues = computed(() => review.value.issues);
+    const dailyCoverage = computed(() => review.value.dailyCoverage);
     const diagnostic = shallowRef<{ draft: PlannerState; issues: Issue[] } | null>(null);
     const optimizerIssues = computed(() =>
         diagnostic.value?.draft === state.value ? diagnostic.value.issues : [],
@@ -606,6 +609,7 @@ export function usePlanner() {
         ruleEdit,
         dateList,
         issues,
+        dailyCoverage,
         optimizerIssues,
         roleById,
         clone,

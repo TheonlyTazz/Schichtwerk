@@ -233,11 +233,26 @@ function workLimitIssues(
     return issues;
 }
 
-export function checkAssignments(
+export interface DailyCoverage {
+    date: string;
+    key: string;
+    label: string;
+    ruleNames: string[];
+    unit: "group" | CoverageRule["metric"];
+    required: number;
+    covered: number;
+}
+export function checkAssignments(state: PlannerState, assignments: Assignment[] = state.assignments): Issue[] {
+    return reviewAssignments(state, assignments).issues;
+}
+
+/** One calculation supplies both rule violations and the overview of configured daily minima. */
+export function reviewAssignments(
     state: PlannerState,
     assignments: Assignment[] = state.assignments,
-): Issue[] {
+): { issues: Issue[]; dailyCoverage: DailyCoverage[] } {
     const issues: Issue[] = [];
+    const dailyCoverage: DailyCoverage[] = [];
     const employeeById = new Map(state.employees.map((e) => [e.id, e])),
         shiftById = new Map(state.shifts.map((s) => [s.id, s]));
     const monthDays = new Set(daysInMonth(state.month));
@@ -433,7 +448,7 @@ export function checkAssignments(
             [day, shifts.reduce((sum, shift) => sum + shift.minutes, 0)]));
         issues.push(...workLimitIssues(employeeId, work, outsideWork.get(employeeId) ?? new Map(), c));
     }
-    const staffing = new Map<string, {date: string; group: string; needs: StaffingNeed[]}>();
+    const staffing = new Map<string, {date: string; group: string; needs: StaffingNeed[]; ruleNames: string[]}>();
     for (const rule of state.rules.filter((r) => r.enabled)) {
         for (const period of rulePeriods(rule, state.month)) {
             const matches = visible
@@ -458,9 +473,13 @@ export function checkAssignments(
             const above = rule.metric === "employees" ? new Set(matches.map((a) => a.employeeId)).size : matches.length;
             if (rule.staffingGroup !== null && rule.min !== null) {
                 const key = `${period.label}:${rule.staffingGroup}`;
-                const entry = staffing.get(key) ?? { date: period.label, group: rule.staffingGroup, needs: [] };
+                const entry = staffing.get(key) ?? { date: period.label, group: rule.staffingGroup, needs: [], ruleNames: [] };
                 entry.needs.push({ minimum: rule.min, people });
+                entry.ruleNames.push(rule.name);
                 staffing.set(key, entry);
+            } else if (rule.scope === "day" && rule.min !== null && rule.min > 0) {
+                dailyCoverage.push({ date: period.label, key: `rule:${rule.id}`, label: rule.name,
+                    ruleNames: [], unit: rule.metric, required: rule.min, covered: below });
             }
             if (
                 (rule.staffingGroup === null && rule.min !== null && below < rule.min) ||
@@ -484,9 +503,11 @@ export function checkAssignments(
                 });
         }
     }
-    for (const {date, group, needs} of staffing.values()) {
+    for (const {date, group, needs, ruleNames} of staffing.values()) {
         const required = needs.reduce((sum, need) => sum + need.minimum, 0);
         const covered = maximumStaffingCoverage(needs);
+        dailyCoverage.push({ date, key: `group:${group}`, label: group, ruleNames,
+            unit: "group", required, covered });
         const vacancies = required - covered;
         if (vacancies > 0) issues.push({
             severity: "error", date,
@@ -494,7 +515,9 @@ export function checkAssignments(
                 + (vacancies === 1 ? "1 Platz fehlt." : `${vacancies} Plätze fehlen.`),
         });
     }
-    return issues;
+    dailyCoverage.sort((a, b) => a.date.localeCompare(b.date) ||
+        a.label.localeCompare(b.label, "de-DE") || a.key.localeCompare(b.key));
+    return { issues, dailyCoverage };
 }
 
 export function companionGroup(shiftId: string, shifts: Shift[]): Shift[] {
