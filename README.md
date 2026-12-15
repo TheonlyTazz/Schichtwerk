@@ -91,7 +91,11 @@ Bestehende Regeln ohne Gruppe behalten ihr Verhalten. Details stehen in
 
 **Dienstfrei und Urlaub:** Einzeltage und Zeiträume erfassen und bei Bedarf
 Urlaubsgutschriften je Tag hinterlegen. Plan und PDF trennen Dienststunden,
-Urlaubsgutschrift und offene Werte. Details unter
+Urlaubsgutschrift und offene Werte. In der **Monatsprüfung** können mehrere
+offene Urlaubstage derselben Person ausgewählt und mit denselben Minuten je Tag
+bestätigt werden. Für unterschiedliche Beträge bleiben die Einzelfelder verfügbar.
+Es wird kein Betrag vorausgefüllt; auch 0 Minuten müssen bestätigt werden.
+Details unter
 [Planungsregeln](docs/PLANNING_RULES.md#dienstfrei-urlaub-und-stundenübersicht-schema-9).
 
 Im Bereich **Ist-Arbeitszeit erfassen** lädt **Ist-Stundenzettel als PDF** eine

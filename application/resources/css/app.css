@@ -606,3 +606,12 @@ button:focus-visible {
 }
 
 [id^="print-check-"] :is(summary, h2) { scroll-margin-block-start: 1rem; }
+
+.vacation-batch { margin: .35rem 0 .65rem; }
+.vacation-batch > summary { font-size: .94rem; }
+.review-person .vacation-batch form { display: block; }
+.vacation-batch fieldset { margin: .3rem 0; min-width: 0; }
+.vacation-batch-actions, .vacation-batch-days { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.vacation-batch-days { margin-block: .55rem; }
+.vacation-batch-days label { display: flex; gap: .3rem; align-items: center; }
+.review-person .vacation-batch-days input { width: auto; }

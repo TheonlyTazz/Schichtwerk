@@ -1,7 +1,7 @@
 import { actualDuration, losesActualWork, monthActualWork, parseActualDuration, plannedDaysWithoutActual, solverPlan } from "../application/resources/js/domain/actualWork";
 import { checkOptimizationProtection } from "../application/resources/js/domain/optimizationScope";
 import { optimizationDiagnostics } from "../application/resources/js/domain/optimizationDiagnostics";
-import { assignmentAbsence, isRotationOff } from "../application/resources/js/domain/absences";
+import { assignmentAbsence, isRotationOff, withConfirmedVacationCredits } from "../application/resources/js/domain/absences";
 import { employeeHourTotals, openVacationCredits } from "../application/resources/js/domain/hourTotals";
 import { weeklyWorkdayGoals } from "../application/resources/js/domain/goals";
 import { monthlyTargetMinutes } from "../application/resources/js/domain/targets";
@@ -51,6 +51,32 @@ function assignment(shiftId: string, date = '2027-02-01'): Assignment {
 }
 function rule(metric: 'employees' | 'assignments', min: number, max: number): CoverageRule {
     return { id: metric, name: metric, enabled: true, scope: 'day', metric, staffingGroup: null, min, max, roleIds: [], shiftIds: [], weekdays: [1, 2, 3, 4, 5, 6, 7], dates: ['2027-02-01'] };
+}
+{
+    const employee = fixture().employees[0];
+    employee.absences = [
+        { date: '2027-02-01', kind: 'vacation', creditMinutes: null },
+        { date: '2027-02-02', kind: 'vacation', creditMinutes: 45 },
+        { date: '2027-02-03', kind: 'vacation', creditMinutes: null },
+        { date: '2027-02-04', kind: 'dayOff', creditMinutes: null },
+        { date: '2027-03-01', kind: 'vacation', creditMinutes: null },
+        { date: '2027-02-05', kind: 'vacation', creditMinutes: null },
+    ];
+    const initial = JSON.stringify(employee);
+    const apply = (dates: string[], minutes: number) => withConfirmedVacationCredits(employee, '2027-02', dates, minutes);
+    const zero = apply(['2027-02-01', '2027-02-03'], 0);
+    assert(zero.map(x => x.creditMinutes).join(',') === '0,45,0,,,', 'Batch only updates explicitly selected open days');
+    const before = employeeHourTotals(employee, '2027-02', [], []);
+    const after = employeeHourTotals({ ...employee, absences: apply(['2027-02-01', '2027-02-03'], 210) }, '2027-02', [], []);
+    assert(after.credited - before.credited === 420 && after.unconfirmedVacationDays === 1
+        && after.planned === before.planned && after.daysOff === before.daysOff, 'Batch adds exact credits without altering shifts or days off');
+    for (const dates of [[], ['2027-02-01', '2027-02-01'], ['2027-02-01', '2027-02-02'],
+        ['2027-02-01', '2027-02-04'], ['2027-02-01', '2027-03-01'], ['2027-02-01', '2027-02-06']]) {
+        rejects(() => apply(dates, 120), 'Invalid or no-longer-open selection must reject the entire batch');
+    }
+    for (const minutes of [-1, 1441, 1.5, NaN])
+        rejects(() => apply(['2027-02-01'], minutes), 'Invalid minutes rejected');
+    assert(JSON.stringify(employee) === initial, 'Preparing a credit edit must not mutate the source');
 }
 let state = fixture();
 state.assignments = [assignment('morning'), assignment('afternoon')];

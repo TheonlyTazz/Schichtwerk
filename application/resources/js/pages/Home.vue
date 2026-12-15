@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
+import { ref, computed, nextTick, watch } from "vue";
 import { absenceLabel, isRotationOff } from "../domain/absences";
 import type { Absence, AbsenceKind } from "../domain/types";
 import { openVacationCredits } from "../domain/hourTotals";
@@ -8,6 +8,7 @@ import { validatePlanner } from "../domain/validation";
 import { monthlyTargetMinutes } from "../domain/targets";
 import { Head } from "@inertiajs/vue3";
 import ActualWorkPanel from "../components/matrix/ActualWorkPanel.vue";
+import VacationCreditBatch from "../components/matrix/VacationCreditBatch.vue";
 import HoursReview from "../components/matrix/HoursReview.vue";
 import CoverageReview from "../components/matrix/CoverageReview.vue";
 import AssignmentGrid from "../components/matrix/AssignmentGrid.vue";
@@ -45,7 +46,7 @@ const {
     updateMonth,
     upsertRole,
     upsertEmployee,
-    confirmVacationCredit,
+    confirmVacationCredits,
     setActualWork,
     upsertShift,
     upsertRule,
@@ -89,7 +90,12 @@ function saveVacationCredit(employeeId: string, date: string, event: Event): voi
     if (!(event.currentTarget instanceof HTMLFormElement)) return;
     const value = new FormData(event.currentTarget).get("creditMinutes");
     if (typeof value !== "string" || !value.trim()) return;
-    confirmVacationCredit(employeeId, date, Number(value));
+    confirmVacationCredits(employeeId, [date], Number(value));
+}
+async function saveVacationBatch(employeeId: string, dates: string[], minutes: number): Promise<void> {
+    if (!confirmVacationCredits(employeeId, dates, minutes)) return;
+    await nextTick();
+    document.querySelector<HTMLElement>("#print-check-vacation > summary")?.focus({ preventScroll: true });
 }
 const coverageGapDays = computed(() => new Set(dailyCoverage.value
     .filter(row => row.covered < row.required).map(row => row.date)).size);
@@ -360,6 +366,9 @@ function addAbsence(): void {
                     </p>
                     <div v-for="group in pendingCredits" :key="group.employeeId" class="review-person">
                         <h3>{{ group.name }}</h3>
+                        <VacationCreditBatch v-if="group.dates.length > 1" :name="group.name"
+                            :dates="group.dates" :busy="optimizing"
+                            @confirm="(dates, minutes) => saveVacationBatch(group.employeeId, dates, minutes)" />
                         <form v-for="date in group.dates" :key="date" @submit.prevent="saveVacationCredit(group.employeeId, date, $event)">
                             <label>
                                 {{ displayDate(date) }} · Minuten

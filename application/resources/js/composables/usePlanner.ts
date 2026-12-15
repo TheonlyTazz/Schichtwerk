@@ -7,7 +7,7 @@ import {
     daysInMonth,
 } from "../domain/constraints";
 import { losesActualWork, solverPlan, validActualMinutes } from "../domain/actualWork";
-import { assignmentAbsence } from "../domain/absences";
+import { assignmentAbsence, withConfirmedVacationCredits } from "../domain/absences";
 import { createEmptyPlanner, loadPlannerSnapshot, readStoredPlanner, requireCurrentPlanner, savePlanner } from "../domain/state";
 import { validatePlanner } from "../domain/validation";
 import { optimizationDiagnostics } from "../domain/optimizationDiagnostics";
@@ -249,19 +249,17 @@ export function usePlanner() {
         )
             roleEdit.value = null;
     }
-    function confirmVacationCredit(employeeId: string, date: string, minutes: number): void {
-        if (optimizing.value) return;
-        if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
-            error.value = "Bitte 0 bis 1.440 ganze Minuten angeben.";
-            return;
-        }
-        if (commit((draft) => {
-            const entry = draft.employees.find((person) => person.id === employeeId)
-                ?.absences.find((item) => item.date === date);
-            if (!date.startsWith(`${draft.month}-`) || entry?.kind !== "vacation" || entry.creditMinutes !== null)
-                throw new Error("Diese Urlaubsgutschrift ist nicht mehr offen.");
-            entry.creditMinutes = minutes;
-        })) notice.value = "Urlaubsgutschrift bestätigt. Die geplanten Einsätze wurden nicht verändert.";
+    function confirmVacationCredits(employeeId: string, dates: readonly string[], minutes: number): boolean {
+        if (optimizing.value) return false;
+        const saved = commit((draft) => {
+            const employee = draft.employees.find((person) => person.id === employeeId);
+            if (!employee) throw new Error("Person nicht gefunden.");
+            employee.absences = withConfirmedVacationCredits(employee, draft.month, dates, minutes);
+        });
+        if (saved) notice.value = dates.length === 1
+            ? "Urlaubsgutschrift bestätigt. Die geplanten Einsätze wurden nicht verändert."
+            : `${dates.length} Urlaubsgutschriften bestätigt. Die geplanten Einsätze wurden nicht verändert.`;
+        return saved;
     }
     function setActualWork(employeeId: string, date: string, minutes: number | null): void {
         if (optimizing.value) return;
@@ -662,7 +660,7 @@ export function usePlanner() {
         updateMonth,
         upsertRole,
         upsertEmployee,
-        confirmVacationCredit,
+        confirmVacationCredits,
         setActualWork,
         upsertShift,
         upsertRule,
