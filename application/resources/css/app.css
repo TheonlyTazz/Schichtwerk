@@ -409,6 +409,12 @@ h2 {
 .issue-list .warning {
     color: #826022;
 }
+.issue-date-jump {
+    display: block;
+    margin: .25rem 0 .45rem;
+    padding: 5px 9px;
+    min-height: 34px;
+}
 input:focus-visible,
 select:focus-visible,
 button:focus-visible {

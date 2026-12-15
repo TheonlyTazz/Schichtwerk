@@ -296,12 +296,16 @@ rejects(() => validatePlanner(calendarFixture), "Impossible excluded date reject
 const diagnosticFixture = fixture();
 const optimizerMessages = optimizationDiagnostics([
     {message: "  Eine Person fehlt  ", employeeId: diagnosticFixture.employees[0].id, ruleId: "unknown", date: "2027-02-01"},
-    {message: "Wrong date", date: "2027-03-01"},
+    {message: "Wrong month", date: "2027-03-01"},
+    {message: "Impossible date", date: "2027-02-29"},
+    {message: "Month-wide conflict"},
     {message: 42}, null, {message: "  "},
 ], diagnosticFixture);
-assert(optimizerMessages.length === 2, "Unusable solver diagnostics ignored");
+assert(optimizerMessages.length === 4, "Unusable solver diagnostics ignored");
 assert(optimizerMessages[0].message === "Eine Person fehlt" && optimizerMessages[0].employeeId === diagnosticFixture.employees[0].id && optimizerMessages[0].ruleId === undefined, "Diagnostic metadata validated");
-assert(optimizerMessages[1].date === undefined, "Diagnostics tied to the submitted month");
+assert(optimizerMessages[0].date === "2027-02-01"
+    && optimizerMessages.slice(1).every(issue => issue.date === undefined),
+    "Only real calendar dates in the current month can be navigation targets");
 assert(optimizationDiagnostics(Array(100).fill({message: "Repeated"}), diagnosticFixture).length === 20, "Solver diagnostics bounded");
 
 const person = totalsState.employees[0];

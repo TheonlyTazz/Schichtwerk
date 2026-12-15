@@ -25,13 +25,13 @@ class PlannerPreview(Preview):
         MatrixHandler.do_POST(self)
 
 
-def check(browser, url):
-    page = browser.new_page(viewport={"width": 390, "height": 820})
+def check(browser, url, width):
+    page = browser.new_page(viewport={"width": width, "height": 820})
     page.goto(url)
     page.wait_for_function("(key) => localStorage.getItem(key) !== null", arg=KEY)
     state = lambda: page.evaluate("(key) => localStorage.getItem(key)", KEY)
     seed = fixture(json.loads(state()))
-    seed["rules"][0].update(min=1, dates=["2027-01-01"])
+    seed["rules"][0].update(name="Küchenbesetzung", min=1, dates=["2027-01-29"])
     seed["assignments"][0].update(date="2027-01-03", locked=False)
 
     def set_fixture():
@@ -45,16 +45,30 @@ def check(browser, url):
         "heading", name="Warum kein Plan gefunden wurde"))
 
     initial = set_fixture()
-    plan.select_option("2027-01-02")
+    plan.select_option("2027-01-30")
     optimize.click()
-    expect(diagnostics).to_contain_text("2027-01-01")
+    expect(diagnostics).to_contain_text("2027-01-29")
     expect(diagnostics).to_contain_text("Der Tag liegt vor dem Stichtag")
+    jump = diagnostics.get_by_role("button", name="29.01.2027 im Dienstplan anzeigen")
+    jump.focus()
+    jump.press("Enter")
+    expect(page.locator('[data-plan-date="2027-01-29"]')).to_be_focused()
+    expect(page.locator(".assignment-grid td.plan-date-highlight")).to_have_count(1)
+    assert page.evaluate("""() => {
+        const c = document.activeElement;
+        const stickyEnd = Math.max(...[...c.closest('tr').cells]
+            .filter(cell => getComputedStyle(cell).position === 'sticky')
+            .map(cell => cell.getBoundingClientRect().right));
+        const viewport = c.closest('.matrix-scroll').getBoundingClientRect();
+        const header = c.getBoundingClientRect();
+        return window.scrollX === 0 && header.left >= stickyEnd - 2 && header.right <= viewport.right + 1;
+    }"""), width
     assert initial == state()
     plan.select_option("")
     optimize.click()
     expect(diagnostics).to_have_count(0)
     page.wait_for_function("key => JSON.parse(localStorage.getItem(key)).assignments"
-                           ".some(a => a.date === '2027-01-01')", arg=KEY)
+                           ".some(a => a.date === '2027-01-29')", arg=KEY)
 
     seed["employees"][0]["absences"] = [{"date": "2027-01-03", "kind": "vacation", "creditMinutes": None}]
     initial = set_fixture()
@@ -62,7 +76,25 @@ def check(browser, url):
     optimize.click()
     expect(diagnostics).to_contain_text(
         "Demo 1: 2027-01-03: Einsatz vor dem Stichtag AM ist nicht zulässig. Urlaub")
+    diagnostics.get_by_role("button", name="03.01.2027 im Dienstplan anzeigen").click()
+    expect(page.locator('[data-plan-date="2027-01-03"]')).to_be_focused()
     assert initial == state()
+
+    # Undated and impossible-date issues stay readable without offering a dead jump.
+    page.route("**/api/matrix/optimize", lambda route: route.fulfill(json={
+        "status": "infeasible", "issues": [
+            {"message": "Monatsweiter Konflikt"},
+            {"message": "Ungültiges Datum", "date": "2027-01-32"},
+        ],
+    }))
+    optimize.click()
+    expect(diagnostics).to_contain_text("Monatsweiter Konflikt")
+    expect(diagnostics).to_contain_text("Ungültiges Datum")
+    expect(diagnostics.get_by_role("button")).to_have_count(0)
+    assert initial == state()
+    page.locator("input[type=month]").fill("2027-02")
+    expect(diagnostics).to_have_count(0)
+    expect(page.locator(".plan-date-highlight")).to_have_count(0)
     page.close()
 
 
@@ -73,8 +105,9 @@ if __name__ == "__main__":
         try:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
-                check(browser, f"http://127.0.0.1:{server.server_port}{URL_PATH}")
-                print("Protected-date diagnostics, no draft mutation and successful replan verified in Chromium.")
+                for width in (390, 1024):
+                    check(browser, f"http://127.0.0.1:{server.server_port}{URL_PATH}", width)
+                    print(f"Protected-date diagnostics, grid navigation and successful replan verified at {width}px.")
         finally:
             server.shutdown()
             worker.join()

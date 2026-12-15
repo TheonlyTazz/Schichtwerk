@@ -299,6 +299,11 @@ function addAbsence(): void {
                         <li v-for="(issue, index) in optimizerIssues" :key="index" class="error">
                             <strong v-if="issue.employeeId">{{ state.employees.find((person) =>
                                 person.id === issue.employeeId)?.name }}: </strong>{{ issue.message }}
+                            <button v-if="issue.date" class="button secondary issue-date-jump" type="button"
+                                :aria-label="`${displayDate(issue.date)} im Dienstplan anzeigen`"
+                                @click="assignmentGrid?.focusDate(issue.date)">
+                                Zum {{ displayDate(issue.date) }} im Plan <span aria-hidden="true">↓</span>
+                            </button>
                         </li>
                     </ul>
                 </section>

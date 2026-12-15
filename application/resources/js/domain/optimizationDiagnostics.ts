@@ -1,3 +1,4 @@
+import { daysInMonth } from "./constraints";
 import type { Issue, PlannerState } from "./types";
 
 /** Keep optional solver explanations bounded and tied to the submitted draft. */
@@ -6,6 +7,7 @@ export function optimizationDiagnostics(
     state: PlannerState,
 ): Issue[] {
     if (!Array.isArray(input)) return [];
+    const dates = new Set(daysInMonth(state.month));
     return input.slice(0, 20).flatMap((value): Issue[] => {
         if (typeof value !== "object" || value === null || Array.isArray(value))
             return [];
@@ -19,8 +21,7 @@ export function optimizationDiagnostics(
                 state.employees.some((employee) => employee.id === employeeId) ? employeeId : undefined,
             ruleId: typeof ruleId === "string" &&
                 state.rules.some((rule) => rule.id === ruleId) ? ruleId : undefined,
-            date: typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
-                date.startsWith(`${state.month}-`) ? date : undefined,
+            date: typeof date === "string" && dates.has(date) ? date : undefined,
         }];
     });
 }
