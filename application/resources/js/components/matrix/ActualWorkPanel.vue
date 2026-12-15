@@ -16,6 +16,9 @@ const employeeId = ref("");
 const day = ref("");
 const duration = ref("");
 const error = ref("");
+const exportError = ref("");
+const exportBusy = ref(false);
+const person = computed(() => props.employees.find((employee) => employee.id === employeeId.value));
 
 const entries = computed(() => monthActualWork(props.records, employeeId.value, props.month));
 const selected = computed(() => entries.value.find((entry) => entry.date === day.value));
@@ -32,6 +35,26 @@ watch([employeeId, day, selected], () => {
     duration.value = selected.value ? actualDuration(selected.value.minutes) : "";
     error.value = "";
 }, { immediate: true });
+
+async function exportActualPdf(): Promise<void> {
+    if (exportBusy.value || !person.value) return;
+    const { id, name } = person.value;
+    const month = props.month;
+    const records = entries.value.map((entry) => ({ ...entry }));
+    exportError.value = "";
+    exportBusy.value = true;
+    try {
+        const [{ buildActualWorkPdf }, { downloadPdf }] = await Promise.all([
+            import("../../domain/actualWorkPdf"), import("../../services/downloadPdf"),
+        ]);
+        await downloadPdf(buildActualWorkPdf(month, { id, name }, records, new Date()),
+            `Schichtwerk-Ist-Stundenzettel-${month}.pdf`);
+    } catch {
+        exportError.value = "Ist-Stundenzettel konnte nicht erstellt werden. Bitte erneut versuchen.";
+    } finally {
+        exportBusy.value = false;
+    }
+}
 
 function save(): void {
     const minutes = parseActualDuration(duration.value);
@@ -84,6 +107,14 @@ function save(): void {
                 ? `Erfasst in diesem Monat: ${actualDuration(total)} Std. · ${entries.length} ${entries.length === 1 ? "Tag" : "Tage"} mit Eintrag`
                 : "Für diese Person sind noch keine Ist-Zeiten erfasst." }}
         </p>
+        <div class="actual-export">
+            <button type="button" class="button secondary" :disabled="!person || exportBusy"
+                aria-describedby="actual-export-help" @click="exportActualPdf">
+                {{ exportBusy ? "PDF wird erstellt …" : "Ist-Stundenzettel als PDF" }}
+            </button>
+            <p id="actual-export-help" class="muted">Nur gespeicherte Ist-Zeiten für die gewählte Person und den aktuellen Monat.</p>
+            <p v-if="exportError" class="error" role="alert">{{ exportError }}</p>
+        </div>
         <ul v-if="entries.length" class="actual-entries" aria-label="Erfasste Tage">
             <li v-for="entry in entries" :key="entry.date">
                 <button type="button" class="button secondary"
@@ -108,6 +139,8 @@ function save(): void {
 }
 .actual-form select { max-width: 18rem; }
 .actual-form input { width: 9rem; }
+.actual-export { margin-top: .55rem; }
+.actual-export p { margin: .25rem 0 0; }
 .actual-entries {
     list-style: none;
     padding: 0;

@@ -87,3 +87,9 @@ Bestehende Regeln ohne Gruppe behalten ihr Verhalten. Details stehen in
 Urlaubsgutschriften je Tag hinterlegen. Plan und PDF trennen Dienststunden,
 Urlaubsgutschrift und offene Werte. Details unter
 [Planungsregeln](docs/PLANNING_RULES.md#dienstfrei-urlaub-und-stundenübersicht-schema-9).
+
+Im Bereich **Ist-Arbeitszeit erfassen** lädt **Ist-Stundenzettel als PDF** eine
+separate A4-Hochformat-Ansicht für die gewählte Person und den aktuellen Monat
+herunter. Sie nutzt nur gespeicherte Netto-Ist-Zeiten. Offene Tage bleiben
+als „Nicht erfasst“ sichtbar, auch wenn ein anderer Tag ausdrücklich 0:00 hat.
+Der Dienstplan-Export mit Soll, Plan und Dienstfrei bleibt unabhängig davon.
