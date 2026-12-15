@@ -247,9 +247,67 @@ class MatrixChecks(unittest.TestCase):
         value["rules"] = [rule()]
         result = solve({"plan": value, "fromDate": "2027-02-02"})
         self.assertEqual(result["status"], "infeasible")
-        self.assertIn("früheren Stichtag", result["message"])
+        self.assertIn("früherer Stichtag", result["message"])
         self.assertEqual(result["issues"][0]["date"], "2027-02-01")
         self.assertEqual(solve({"plan": value, "fromDate": "2027-02-01"})["status"], "optimal")
+
+    def test_replan_after_cutoff_does_not_suggest_changing_it_for_unrelated_gap(self):
+        value = fixture()
+        value["employees"] = [employee(unavailableDates=["2027-02-02"])]
+        value["rules"] = [rule(dates=["2027-02-02"])]
+        result = solve({"plan": value, "fromDate": "2027-02-02"})
+        self.assertEqual(result["status"], "infeasible")
+        self.assertNotIn("Stichtag", result["message"])
+        self.assertNotIn("Stichtag", result["issues"][0]["message"])
+
+    def test_replan_identifies_protected_group_gap_not_attributable_to_one_rule(self):
+        value = grouped_fixture()
+        value["employees"].append(employee("extra", roleIds=["role"]))
+        value["assignments"] = [
+            assignment("a", "morning", "2027-02-07", employeeId="flex", locked=False),
+            assignment("b", "morning", "2027-02-07", employeeId="open", locked=False),
+            assignment("c", "closing", "2027-02-07", employeeId="flex", locked=False),
+        ]
+        original = copy.deepcopy(value)
+        result = solve({"plan": value, "fromDate": "2027-02-08"})
+        self.assertEqual(value, original)
+        self.assertEqual(result["status"], "infeasible")
+        self.assertEqual(result["assignments"], [])
+        self.assertIn("Sperren bleiben bestehen", result["message"])
+        self.assertIn("liegt vor dem Stichtag", result["issues"][0]["message"])
+        self.assertIn("Besetzungsgruppe", result["issues"][0]["message"])
+        self.assertEqual(solve({"plan": value, "fromDate": "2027-02-07"})["status"], "optimal")
+
+    def test_fixed_assignment_diagnoses_exact_eligibility_blocker(self):
+        for updates, expected in (
+            ({"active": False}, "inaktiv"),
+            ({"unavailableDates": ["2027-02-06"]}, "nicht verfügbar"),
+            ({"constraints": constraints(allowedWeekdays=[1])}, "Wochentag"),
+            ({"roleIds": ["different"]}, "Keine Rolle"),
+            ({"offWeekendAnchor": "2027-02-06"}, "freien Wochenende"),
+            ({"absences": [{"date": "2027-02-06", "kind": "dayOff", "creditMinutes": None}]}, "Dienstfrei"),
+            ({"absences": [{"date": "2027-02-06", "kind": "vacation", "creditMinutes": None}]}, "Urlaub"),
+        ):
+            for locked in (True, False):
+                with self.subTest(expected=expected, locked=locked):
+                    value = fixture()
+                    value["schemaVersion"] = 10
+                    value["settings"].update(targetCalendar="weekdays", targetExcludedDates=[])
+                    value["roles"].append({"id": "different", "name": "Other role", "constraints": constraints()})
+                    value["employees"] = [employee(**{"absences": [], "offWeekendAnchor": None, **updates})]
+                    value["assignments"] = [assignment("prior", date="2027-02-06", locked=locked)]
+                    original = copy.deepcopy(value)
+                    request = value if locked else {"plan": value, "fromDate": "2027-02-07"}
+                    result = solve(request)
+                    self.assertEqual(value, original)
+                    self.assertEqual(result["status"], "infeasible")
+                    self.assertEqual(result["assignments"], [])
+                    self.assertNotIn("früherer Stichtag", result["message"])
+                    issue = result["issues"][0]
+                    self.assertIn(expected, issue["message"])
+                    self.assertIn("Gesperrter Einsatz" if locked else "Einsatz vor dem Stichtag", issue["message"])
+                    self.assertEqual(issue["date"], "2027-02-06")
+                    self.assertEqual(issue["employeeId"], "person")
 
     def test_replan_counts_rest_from_unlocked_protected_shift(self):
         value = fixture()

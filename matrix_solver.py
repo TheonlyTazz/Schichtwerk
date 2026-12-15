@@ -479,8 +479,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         raise MatrixInputError("Der Stichtag muss im sichtbaren Monat liegen.")
     fixed = _fixed_assignments(existing, month, from_date)
     fixed_keys = {(a["employeeId"], a["date"], a["shiftId"]) for a in fixed}
-    range_hint = (" Prüfe unveränderte Tage vor dem Stichtag oder wähle einen früheren Stichtag."
-                  if from_date is not None else "")
+    protected_gap_hint = " Ein früherer Stichtag erlaubt Änderungen an diesen Tagen; Sperren bleiben bestehen."
     role_map = {cast(str, r["id"]): _constraints(_map(r["constraints"], "constraints")) for r in roles}
     role_ids_by_emp = {cast(str, e["id"]): set(cast(List[str], _list(e, "roleIds"))) for e in employees}
     shift_map = {cast(str, s["id"]): s for s in shifts}; emp_map = {cast(str, e["id"]): e for e in employees}
@@ -500,19 +499,43 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         effective_limits[eid] = limits
     typed_by_emp = {eid: _typed_absences(e) for eid, e in emp_map.items()}
     anchors = {eid: _weekend_anchor(e) for eid, e in emp_map.items()}
+    allowed_days_by_emp = {}
+    for e in employees:
+        eid = cast(str, e["id"])
+        allowed_days = set(cast(Set[int], _constraints(_map(e["constraints"], "constraints"))["allowedWeekdays"]))
+        for rid in role_ids_by_emp[eid]:
+            allowed_days &= cast(Set[int], role_map[rid]["allowedWeekdays"])
+        allowed_days_by_emp[eid] = allowed_days
+
+    def day_rejection(eid: str, d: str, day: dt.date) -> Optional[str]:
+        e = emp_map[eid]
+        if not e["active"]:
+            return "Die Person ist inaktiv."
+        ordinal = day.toordinal()
+        absence = typed_by_emp[eid].get(ordinal)
+        if absence:
+            return f"{absence} ist für diesen Tag eingetragen."
+        if _rotation_off(ordinal, anchors[eid]):
+            return "Der Tag liegt im eingestellten freien Wochenende."
+        if d in cast(List[str], e["unavailableDates"]):
+            return "Die Person ist an diesem Tag als nicht verfügbar eingetragen."
+        if day.isoweekday() not in allowed_days_by_emp[eid]:
+            return "Der Wochentag ist durch eine Personen- oder Rollenregel nicht freigegeben."
+        return None
+
+    def shift_allowed(eid: str, shift: JsonMap) -> bool:
+        return bool(shift["allRoles"] or role_ids_by_emp[eid].intersection(cast(List[str], shift["roleIds"])))
+
     candidates: List[Candidate] = []
     for e in employees:
         eid = cast(str, e["id"])
         if not e["active"]: continue
-        ec = _constraints(_map(e["constraints"], "constraints")); eroles = role_ids_by_emp[eid]
-        allowed_days = set(cast(Set[int], ec["allowedWeekdays"]))
-        for rid in eroles: allowed_days &= cast(Set[int], role_map[rid]["allowedWeekdays"])
         limits = effective_limits[eid]
         before, after = edge_runs.get(eid, (0, 0))
         for d in days:
             day = _date(d)
             ordinal = day.toordinal()
-            if d in cast(List[str], e["unavailableDates"]) or ordinal in typed_by_emp[eid] or _rotation_off(ordinal, anchors[eid]) or day.isoweekday() not in allowed_days: continue
+            if day_rejection(eid, d, day): continue
             iso = day.isocalendar()
             year, week = iso.year, iso.week
             carried_days, carried_minutes = carried_weeks.get(eid, {}).get((year, week), (0, 0))
@@ -520,8 +543,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
             for s in shifts:
                 if from_date is not None and d < from_date and (eid, d, s["id"]) not in fixed_keys:
                     continue
-                sroles = set(cast(List[str], s["roleIds"]))
-                if not s["allRoles"] and not (eroles & sroles): continue
+                if not shift_allowed(eid, s): continue
                 mins, st, en = _candidate_minutes(s)
                 if _overlapping_absence(typed_by_emp[eid], ordinal, en, anchors[eid]): continue
                 conflict = _edge_rest(ordinal*1440+st, ordinal*1440+en, prior.get(eid), later.get(eid), rest)
@@ -565,9 +587,14 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
                 lock_issues.append(boundary)
                 continue
             code = shift_map[sid]["code"]
-            _, _, end = _candidate_minutes(shift_map[sid])
-            conflict = _overlapping_absence(typed_by_emp[eid], _date(date).toordinal(), end, anchors[eid])
-            reason = f"Überschneidung mit {conflict[0]} am {conflict[1]}." if conflict else "Bitte Verfügbarkeit oder Schichtfreigabe prüfen."
+            day = _date(date)
+            reason = day_rejection(eid, date, day)
+            if reason is None and not shift_allowed(eid, shift_map[sid]):
+                reason = "Keine Rolle der Person ist für diese Schicht freigegeben."
+            if reason is None:
+                _, _, end = _candidate_minutes(shift_map[sid])
+                conflict = _overlapping_absence(typed_by_emp[eid], day.toordinal(), end, anchors[eid])
+                reason = f"Überschneidung mit {conflict[0]} am {conflict[1]}." if conflict else "Schichtvorprüfung fehlgeschlagen."
             kind = "Gesperrter Einsatz" if assignment["locked"] else "Einsatz vor dem Stichtag"
             lock_issues.append(_issue(f"{date}: {kind} {code} ist nicht zulässig. {reason}",
                                       employeeId=eid, date=date))
@@ -581,7 +608,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
     for eid, work in fixed_work.items():
         lock_issues.extend(_work_limit_issues(eid, work, outside_work.get(eid, {}), effective_limits[eid]))
     if lock_issues:
-        return _infeasible("Mindestens ein feststehender Einsatz ist nicht zulässig." + range_hint, lock_issues)
+        return _infeasible("Mindestens ein feststehender Einsatz ist nicht zulässig.", lock_issues)
     by_date: Dict[str, List[int]] = {}
     can_count: Set[int] = set()
     max_daily = cast(int, settings["maxMinutesPerDay"])
@@ -595,6 +622,14 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
     grouped: Dict[Tuple[str, str], List[Tuple[int, int, Set[str]]]] = {}
     coverage_issues: List[Dict[str, object]] = []
     edge_hints: Dict[Tuple[str, str], Dict[str, object]] = {}
+    protected_gap = False
+
+    def gap_context(date: str) -> str:
+        nonlocal protected_gap
+        if from_date is not None and date < from_date:
+            protected_gap = True
+            return " Der Tag liegt vor dem Stichtag; der vorhandene Plan bleibt dort unverändert."
+        return ""
     def note_edge_hints(rule_index: int) -> None:
         if len(edge_hints) >= 3: return
         rule, _, period_dates = rule_periods[rule_index]
@@ -635,7 +670,8 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
             if limit < floor:
                 note_edge_hints(ri)
                 coverage_issues.append(_issue(f'{label} · {r["name"]}: mindestens {quantity(floor)} benötigt, '
-                                              f'höchstens {quantity(limit)} möglich. Fehlzahl: mindestens {floor - limit}.',
+                                              f'höchstens {quantity(limit)} möglich. Fehlzahl: mindestens {floor - limit}.'
+                                              + (gap_context(pdates[0]) if r["scope"] == "day" else ""),
                                               **meta))
         if ceiling is not None:
             forced = count(i for i in matching if i in fixed_indices)
@@ -646,7 +682,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         if len(coverage_issues) >= 20:
             break
     if coverage_issues:
-        return _infeasible("Mindestens eine Besetzungsregel kann nicht erfüllt werden." + range_hint, coverage_issues + list(edge_hints.values()))
+        return _infeasible("Mindestens eine Besetzungsregel kann nicht erfüllt werden." + (protected_gap_hint if protected_gap else ""), coverage_issues + list(edge_hints.values()))
     for (date, group), members in grouped.items():
         if time.monotonic() - started >= timeout_seconds:
             raise MatrixInputError("Zeitlimit bei der Prüfung der Besetzungsgruppen erreicht")
@@ -656,11 +692,13 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
         if possible < required:
             for rule_index, _, _ in members:
                 note_edge_hints(rule_index)
-            coverage_issues.append(_group_issue(date, group, required, possible))
+            issue = _group_issue(date, group, required, possible)
+            issue["message"] = cast(str, issue["message"]) + gap_context(date)
+            coverage_issues.append(issue)
             if len(coverage_issues) >= 20:
                 break
     if coverage_issues:
-        return _infeasible("Mindestens eine Besetzungsgruppe kann nicht erfüllt werden." + range_hint, coverage_issues + list(edge_hints.values()))
+        return _infeasible("Mindestens eine Besetzungsgruppe kann nicht erfüllt werden." + (protected_gap_hint if protected_gap else ""), coverage_issues + list(edge_hints.values()))
     if not candidates:
         return {"status": "optimal", "message": "Leere Planung: keine Einsätze erforderlich.", "assignments": [], "issues": [], "workingMinutes": 0}
     # assignment variables, then rule employee indicator variables, then target deviation variables
@@ -824,7 +862,7 @@ def optimize(state: Mapping[str, object], timeout_seconds: float = 25.0, *, from
     result = milp(c, integrality=integrality, bounds=Bounds(np.zeros(var_count), upper_bounds), constraints=LinearConstraint(A.tocsr(), np.array(lower), np.array(upper)), options={"time_limit": max(0.1, timeout_seconds - (time.monotonic() - started))})
     if result.x is None:
         if result.status == 2:
-            return _infeasible("Die konfigurierten Regeln und feststehenden Einsätze sind gemeinsam nicht erfüllbar." + range_hint,
+            return _infeasible("Die konfigurierten Regeln und feststehenden Einsätze sind gemeinsam nicht erfüllbar.",
                                [_issue("Die Vorprüfung zeigt keinen eindeutigen Engpass. Prüfe, welche Sperren, "
                                        "Besetzungsregeln oder Arbeitszeitgrenzen zusammenwirken.")])
         raise MatrixInputError("Innerhalb des Zeitlimits wurde keine zulässige Lösung gefunden. Der Entwurf bleibt unverändert.")
