@@ -12,6 +12,7 @@ import { assignmentAbsence, withConfirmedVacationCredits } from "../domain/absen
 import { createEmptyPlanner, loadPlannerSnapshot, readStoredPlanner, requireCurrentPlanner, savePlanner } from "../domain/state";
 import { validatePlanner } from "../domain/validation";
 import { optimizationDiagnostics } from "../domain/optimizationDiagnostics";
+import { summarizeOptimization } from "../domain/optimizationPreview";
 import { checkOptimizationProtection } from "../domain/optimizationScope";
 import type {
     CoverageRule,
@@ -58,6 +59,19 @@ export function usePlanner() {
     const optimizerIssues = computed(() =>
         diagnostic.value?.draft === state.value ? diagnostic.value.issues : [],
     );
+    const preview = shallowRef<{
+        draft: PlannerState;
+        fingerprint: string;
+        candidate: PlannerState;
+        fromDate: string | null;
+        message: string;
+        summary: ReturnType<typeof summarizeOptimization>;
+    } | null>(null);
+    const previewStale = computed(() => preview.value !== null && preview.value.draft !== state.value);
+    const optimizationPreview = computed(() => {
+        const pending = preview.value;
+        return pending === null ? null : { fromDate: pending.fromDate, message: pending.message, ...pending.summary };
+    });
     const roleById = (id: string): Role | undefined =>
         state.value.roles.find((role) => role.id === id);
 
@@ -485,7 +499,7 @@ export function usePlanner() {
         managementTemplate.value = kind === "management";
         tab.value = "rules";
     }
-    async function optimize(fromDate: string | null = null): Promise<void> {
+    async function optimize(fromDate: string | null = null, reviewFirst = false): Promise<void> {
         if (optimizing.value || loadError.value) return;
         if (fromDate !== null && !dateList.value.includes(fromDate)) {
             error.value = "Der Stichtag muss im sichtbaren Monat liegen.";
@@ -496,6 +510,7 @@ export function usePlanner() {
         const fingerprint = JSON.stringify(snapshot);
         const plan = solverPlan(snapshot);
         diagnostic.value = null;
+        preview.value = null;
         notice.value = "";
         optimizing.value = true;
         error.value = "";
@@ -563,11 +578,16 @@ export function usePlanner() {
                 (item) => item.severity === "error",
             );
             if (issue) throw new Error(`Ergebnis abgelehnt: ${issue.message}`);
-            savedSnapshot = savePlanner(candidate, savedSnapshot);
-            state.value = candidate;
             const message = typeof result.message === "string"
                 ? result.message
                 : "Optimierter Plan übernommen.";
+            if (reviewFirst) {
+                requireCurrentPlanner(savedSnapshot);
+                preview.value = { draft, fingerprint, candidate, fromDate, message, summary: summarizeOptimization(snapshot, candidate) };
+                return;
+            }
+            savedSnapshot = savePlanner(candidate, savedSnapshot);
+            state.value = candidate;
             notice.value = fromDate === null ? message
                 : `${message} Tage vor dem ${fromDate.slice(8)}.${fromDate.slice(5, 7)}. blieben unverändert.`;
         } catch (reason: unknown) {
@@ -577,6 +597,29 @@ export function usePlanner() {
                     : "Netzwerkfehler bei der Optimierung";
         } finally {
             optimizing.value = false;
+        }
+    }
+    function discardOptimizationPreview(): void {
+        preview.value = null;
+    }
+    function applyOptimizationPreview(fromDate: string | null): boolean {
+        const pending = preview.value;
+        if (!pending || optimizing.value || loadError.value || !pending.summary.dates.length) return false;
+        if (previewStale.value || pending.fromDate !== fromDate || JSON.stringify(state.value) !== pending.fingerprint) {
+            error.value = "Entwurf oder Stichtag wurde geändert. Bitte berechne eine neue Vorschau.";
+            return false;
+        }
+        try {
+            savedSnapshot = savePlanner(pending.candidate, savedSnapshot);
+            state.value = pending.candidate;
+            preview.value = null;
+            error.value = "";
+            notice.value = "Vorschlag übernommen.";
+            return true;
+        } catch (reason: unknown) {
+            error.value = reason instanceof Error ? reason.message : "Vorschlag konnte nicht gespeichert werden.";
+            discardOptimizationPreview();
+            return false;
         }
     }
     function downloadJson(body: string, filename: string): void {
@@ -670,6 +713,8 @@ export function usePlanner() {
         issues,
         dailyCoverage,
         optimizerIssues,
+        optimizationPreview,
+        previewStale,
         roleById,
         clone,
         nullableInput,
@@ -702,6 +747,8 @@ export function usePlanner() {
         editRule,
         template,
         optimize,
+        applyOptimizationPreview,
+        discardOptimizationPreview,
         exportJson,
         exportRecoveryJson,
         importJson,

@@ -89,6 +89,11 @@ kann pro Tag und Gruppe nur einen Mindestplatz füllen, etwa bei „2 + 1“.
 Bestehende Regeln ohne Gruppe behalten ihr Verhalten. Details stehen in
 [Planungsregeln](docs/PLANNING_RULES.md#getrennte-mindestplätze-schema-8).
 
+**Optimierungsvorschau:** „Vorschau berechnen“ zeigt neue und entfernte Einsätze
+je Datum sowie die Änderung der Netto-Planzeit. „Vorschlag übernehmen“ speichert
+erst nach dieser Prüfung. Bei geändertem Entwurf oder Stichtag neu berechnen.
+„Optimieren“ bleibt der direkte Weg ohne Vorschau.
+
 **Schichtwünsche:** Im Dienstplan je Person und Datum Wunschfrei oder Wunschdienst
 eintragen (wahlweise für eine konkrete Schicht). Wünsche sind keine Sperren.
 Der Optimierer berücksichtigt sie bei gleichwertigen Plänen nach Besetzungsregeln,

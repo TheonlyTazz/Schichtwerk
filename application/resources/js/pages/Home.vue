@@ -8,6 +8,7 @@ import { validatePlanner } from "../domain/validation";
 import { monthlyTargetMinutes } from "../domain/targets";
 import { Head } from "@inertiajs/vue3";
 import ActualWorkPanel from "../components/matrix/ActualWorkPanel.vue";
+import OptimizationPreview from "../components/matrix/OptimizationPreview.vue";
 import ShiftWishes from "../components/matrix/ShiftWishes.vue";
 import VacationCreditBatch from "../components/matrix/VacationCreditBatch.vue";
 import HoursReview from "../components/matrix/HoursReview.vue";
@@ -32,6 +33,8 @@ const {
     issues,
     dailyCoverage,
     optimizerIssues,
+    optimizationPreview,
+    previewStale,
     roleById,
     clone,
     nullableInput,
@@ -64,12 +67,31 @@ const {
     editRule,
     template,
     optimize,
+    applyOptimizationPreview,
+    discardOptimizationPreview,
     exportJson,
     exportRecoveryJson,
     importJson,
 } = usePlanner();
 const assignmentGrid = ref<InstanceType<typeof AssignmentGrid> | null>(null);
 const optimizeFrom = ref("");
+const previewPanel = ref<InstanceType<typeof OptimizationPreview> | null>(null);
+const previewButton = ref<HTMLButtonElement | null>(null);
+const outdatedPreview = computed(() => previewStale.value ||
+    (optimizationPreview.value !== null && optimizationPreview.value.fromDate !== (optimizeFrom.value || null)));
+async function calculatePreview() {
+    await optimize(optimizeFrom.value || null, true);
+    if (!optimizationPreview.value) return;
+    await nextTick();
+    previewPanel.value?.focus();
+}
+async function closePreview(apply: boolean) {
+    if (apply && !applyOptimizationPreview(optimizeFrom.value || null)) return;
+    if (!apply) discardOptimizationPreview();
+    await nextTick();
+    previewButton.value?.focus({ preventScroll: true });
+}
+
 watch(() => state.value.month, () => { optimizeFrom.value = ""; }, { flush: "sync" });
 const excludedDate = ref("");
 const excludedThisMonth = computed(() => state.value.settings.targetExcludedDates
@@ -305,6 +327,8 @@ function addAbsence(): void {
                                 </option>
                             </select>
                         </label>
+                        <button ref="previewButton" class="button secondary" type="button" :disabled="optimizing"
+                            @click="calculatePreview">Vorschau berechnen</button>
                         <button
                             class="button primary"
                             type="button"
@@ -319,6 +343,8 @@ function addAbsence(): void {
                     Tage vor dem Stichtag bleiben einschließlich leerer Felder unverändert.
                     Besetzung und Stunden zählen für den ganzen Monat. Für die Ruhezeit zählen auch vorhandene Dienste aus anderen Monaten.
                 </p>
+                <OptimizationPreview v-if="optimizationPreview" ref="previewPanel" :proposal="optimizationPreview"
+                    :busy="optimizing" :stale="outdatedPreview" @apply="closePreview(true)" @discard="closePreview(false)" />
                 <details class="settings-card review-credits print-checks">
                     <summary>Vor dem PDF-Export prüfen</summary>
                     <p class="muted">Die Hinweise beziehen sich auf den aktuellen Entwurf.

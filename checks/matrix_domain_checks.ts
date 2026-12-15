@@ -1,3 +1,4 @@
+import { summarizeOptimization } from "../application/resources/js/domain/optimizationPreview";
 import { reviewWishes } from "../application/resources/js/domain/wishes";
 import { actualDuration, losesActualWork, monthActualWork, parseActualDuration, plannedDaysWithoutActual, solverPlan } from "../application/resources/js/domain/actualWork";
 import { checkOptimizationProtection } from "../application/resources/js/domain/optimizationScope";
@@ -502,4 +503,23 @@ assert(plannedDaysWithoutActual(reviewAssignmentsFixture, [...reviewActuals,
     ]) rejects(() => validatePlanner({...valid, wishes: [bad]}), "Reject invalid wish");
     rejects(() => validatePlanner({...valid, wishes: [valid.wishes[0], valid.wishes[0]]}), "Reject duplicate person-day");
     console.log("Wish migration, validation, overnight review and solver privacy passed.");
+}
+
+{
+    const before = fixture();
+    before.assignments = [assignment("morning"), assignment("afternoon", "2027-01-31"),
+        assignment("morning", "2027-02-02")];
+    before.assignments[2].locked = true;
+    const after = structuredClone(before);
+    after.assignments[0] = {...after.assignments[0], id: "replacement-id"};
+    after.assignments[1] = {...after.assignments[1], shiftId: "morning"};
+    assert(summarizeOptimization(before, after).dates.length === 0, "Diff ignores other months and returned assignment UUIDs");
+    after.assignments[0].shiftId = "afternoon";
+    after.shifts[1].breakMinutes = 15;
+    before.shifts[1].breakMinutes = 15;
+    const change = summarizeOptimization(before, after);
+    assert(change.added === 1 && change.removed === 1 && change.minuteDelta === -15,
+        "An exchanged assignment appears as one removed and one added with exact net duration");
+    assert(change.dates[0].date === "2027-02-01" && change.dates[0].entries.map(x => x.kind).join() === "removed,added",
+        "Fixed entries omitted and chronological grouped preview is stable");
 }
