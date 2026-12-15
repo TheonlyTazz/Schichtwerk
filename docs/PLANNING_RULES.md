@@ -64,6 +64,9 @@ Mindestplatz füllen, auch wenn sie mehrere passende Rollen besitzt oder mehrere
 Schichten arbeitet. Schichten außerhalb dieser Gruppe können weiterhin mit derselben
 Person besetzt werden, sofern Freigaben, Arbeitszeit und Überschneidungsregeln es erlauben.
 
+Die aufklappbare Anleitung **Beispiel: 2+1 Küchenplätze einrichten** in der Regelmatrix
+zeigt den Ablauf, ohne Daten oder Regeln anzulegen.
+
 Beispiel: Zwei Regeln mit Kürzel `kueche`, Minimum 2 für den ersten Einsatztyp und Minimum 1
 für den zweiten. Rolle und Schichten je Regel ausdrücklich wählen; reservierte Mindestplätze
 brauchen drei verschiedene geeignete Personen. Zusätzliche Kräfte nicht in den Filtern

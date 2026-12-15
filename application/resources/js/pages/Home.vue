@@ -1110,6 +1110,26 @@ function addAbsence(): void {
                         + Regel
                     </button>
                 </div>
+                <details class="settings-card review-credits">
+                    <summary>Beispiel: 2+1 Küchenplätze einrichten</summary>
+                    <ol>
+                        <li>Lege unter „Rollen“ und „Schichten“ fest, wer welche Einsätze übernehmen darf.
+                            Erlaube Ersatzschichten nur für entsprechend freigegebene Personen.</li>
+                        <li>Lege zwei aktive Regeln für „Tag“ und „Mitarbeitende“ an.
+                            Setze Minimum 2 für den ersten Einsatztyp und Minimum 1 für den zweiten.
+                            Wähle je Regel die passenden Rollen und Schichten. Zusätzliche Kräfte,
+                            etwa Auszubildende, dürfen die Filter für Mindestplätze nicht erfüllen.</li>
+                        <li>Gib beiden Regeln dasselbe Kürzel unter „Besetzungsgruppe“.
+                            Damit müssen drei verschiedene Personen die Plätze füllen.
+                            Lass das Maximum leer, wenn zusätzliche Besetzung möglich sein soll.</li>
+                        <li>Wähle für eine tägliche Pflicht alle sieben Wochentage und lass „Konkrete Daten“ leer.
+                            So gelten die Regeln auch am Wochenende und an Feiertagen,
+                            unabhängig von Ausnahmen beim Monatssoll.</li>
+                        <li>Optimiere den Entwurf und prüfe „Tagesbesetzung“ und „Konflikte und Prüfhinweise“
+                            im Dienstplan.</li>
+                    </ol>
+                    <p class="muted">Dieses Beispiel ändert keine Einstellungen.</p>
+                </details>
                 <ConstraintRuleList
                     :rules="state.rules"
                     :roles="state.roles"
